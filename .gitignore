@@ -64,3 +64,6 @@ presets/dengbao.json
 
 # 本地自用预设（含行业模板），不随源码分发
 /presets/*.json
+
+# Trellis 本机生成的技能
+/.agents/skills/trellis-*/

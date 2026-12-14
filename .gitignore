@@ -36,17 +36,14 @@ AGENTS.md
 .codex/
 .pi/
 .superpowers/
-# Trellis: share workflow/config, specs, tasks, and developer workspaces; keep runtime/tool state local
-.trellis/*
-!.trellis/workflow.md
-!.trellis/config.yaml
-!.trellis/spec/
-!.trellis/spec/**
-!.trellis/tasks/
-!.trellis/tasks/**
-!.trellis/workspace/
-!.trellis/workspace/*/
-!.trellis/workspace/*/**
+# 共享工作流、配置和规范；新增任务与日志需逐项审核后纳入版本控制
+/.trellis/*
+!/.trellis/workflow.md
+!/.trellis/workflows/
+!/.trellis/workflows/**
+!/.trellis/config.yaml
+!/.trellis/spec/
+!/.trellis/spec/**
 
 # Local reference documents
 测评证据截图要求V1.0.docx

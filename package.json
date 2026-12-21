@@ -2,7 +2,7 @@
   "name": "picture_ocr",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.13.4",
+  "version": "0.13.5",
   "description": "证据采集工具",
   "author": "galact",
   "repository": {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useToast } from './Toast';
 import { BackupSettingsSection } from './BackupSettingsSection';
+import { NasSyncPanel } from './NasSyncPanel';
 import { allowBackupExit, backupNeedsExitReminder, getBackupState, resumeBackupScheduling, waitForBackupIdle } from '../utils/backupService';
 import { waitForPendingWrites } from '../utils/pendingWrites';
 import { useConfirmDialog } from './ConfirmDialog';
@@ -309,7 +310,9 @@ const StorageSettingsDialog: React.FC<StorageSettingsDialogProps> = ({ onClose, 
   const reminderInput = 'w-20 rounded-lg border border-[#dcd7cd] bg-white px-2 py-1 text-right text-sm text-[#1f1d1a] tabular-nums focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/15';
   const [activeTab, setActiveTab] = useState<'storage' | 'maintenance'>('storage');
   const [restoreBusy, setRestoreBusy] = useState(false);
-  const dialogBusy = Boolean(dialog) || busy || checking || migrating || exporting || restoreBusy;
+  const [nasBusy, setNasBusy] = useState(false);
+  const nasAvailable = !desktop && typeof window !== 'undefined' && window.isSecureContext && /^https?:$/.test(window.location.protocol);
+  const dialogBusy = Boolean(dialog) || busy || checking || migrating || exporting || restoreBusy || nasBusy;
   useDialogEscape(true, onClose, dialogBusy);
 
   return (
@@ -339,7 +342,7 @@ const StorageSettingsDialog: React.FC<StorageSettingsDialogProps> = ({ onClose, 
               type="button"
               role="tab"
               aria-selected={activeTab === 'storage'}
-              disabled={restoreBusy}
+              disabled={restoreBusy || nasBusy}
               onClick={() => setActiveTab('storage')}
               className={`min-h-9 rounded-lg px-3.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e] ${
                 activeTab === 'storage' ? 'bg-white font-semibold text-[#1f1d1a] shadow-[0_1px_2px_rgba(31,29,26,0.08)]' : 'text-[#6e6a61] hover:text-[#1f1d1a]'
@@ -351,7 +354,7 @@ const StorageSettingsDialog: React.FC<StorageSettingsDialogProps> = ({ onClose, 
               type="button"
               role="tab"
               aria-selected={activeTab === 'maintenance'}
-              disabled={restoreBusy}
+              disabled={restoreBusy || nasBusy}
               onClick={() => setActiveTab('maintenance')}
               className={`inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e] ${
                 activeTab === 'maintenance' ? 'bg-white font-semibold text-[#1f1d1a] shadow-[0_1px_2px_rgba(31,29,26,0.08)]' : 'text-[#6e6a61] hover:text-[#1f1d1a]'
@@ -480,7 +483,11 @@ const StorageSettingsDialog: React.FC<StorageSettingsDialogProps> = ({ onClose, 
             </div>
           )}
 
-          <BackupSettingsSection onRestoreBusyChange={setRestoreBusy} />
+          {nasAvailable && <NasSyncPanel disabled={restoreBusy} onBusyChange={setNasBusy} />}
+
+          <fieldset disabled={nasBusy} className="min-w-0">
+            <BackupSettingsSection onRestoreBusyChange={setRestoreBusy} />
+          </fieldset>
 
           <div className="mt-5 border-t border-[#ece8e0] pt-5" data-archive-section>
             <p className="text-sm font-medium text-[#3d3a34]">归档与存储提醒</p>
@@ -498,6 +505,7 @@ const StorageSettingsDialog: React.FC<StorageSettingsDialogProps> = ({ onClose, 
               <button
                 type="button"
                 onClick={onOpenArchive}
+                disabled={nasBusy || restoreBusy}
                 className="mt-2 rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/10 px-4 py-2 text-sm font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
               >
                 查看占用明细与归档…

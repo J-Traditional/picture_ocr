@@ -64,3 +64,10 @@ presets/dengbao.json
 
 # Trellis 本机生成的技能
 /.agents/skills/trellis-*/
+
+# NAS sync deployment local files
+ops/.env
+ops/data/
+ops/backups/
+ops/__pycache__/
+__pycache__/

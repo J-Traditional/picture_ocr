@@ -53,6 +53,15 @@ const DB_OPEN_TIMEOUT_MS = 60000;
 // 「还在写」误判成「保存失败」，而 withTimeout 只是 reject，底层事务并不会取消，因此写路径放宽。
 const DB_DOC_TIMEOUT_MS = 120000;
 
+type NasNotifyAction = 'project' | 'project-delete' | 'group' | 'group-delete' | 'preset';
+/** 通知自托管镜像模块（动态导入，避免与 nasSync 循环依赖；失败不影响本地保存）。 */
+function notifyNas(action: NasNotifyAction, id: string): void {
+  if (typeof window === 'undefined') return;
+  void import('./nasSync')
+    .then((mod) => mod.notifyLocalChange(action, id))
+    .catch(() => undefined);
+}
+
 function withTimeout<T>(op: Promise<T>, label: string, timeoutMs = DB_OP_TIMEOUT_MS): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -161,6 +170,20 @@ function openDB(signal?: AbortSignal, confirmedRecovery = false): Promise<IDBDat
   });
 }
 
+// 版本基线与本机库同生命周期；重建或清除 IndexedDB 后不能沿用旧库的覆盖权限。
+export async function mirrorRevision(path: string, revision?: string): Promise<string | undefined> {
+  const db = await openDB();
+  const id = `mirror:v2:${path}`;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SETTINGS_STORE_NAME, revision ? 'readwrite' : 'readonly');
+    const settings = tx.objectStore(SETTINGS_STORE_NAME);
+    const read = revision ? null : settings.get(id);
+    if (revision) settings.put({ id, revision });
+    tx.oncomplete = () => { db.close(); resolve(read?.result?.revision); };
+    tx.onabort = () => { db.close(); reject(tx.error ?? new Error('镜像版本记录失败')); };
+  });
+}
+
 export async function getDefaultPreset(): Promise<ProjectPreset> {
   const db = await openDB();
   try {
@@ -188,6 +211,7 @@ export async function saveDefaultPreset(preset: ProjectPreset): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('保存默认预设失败'));
     }), 'saveDefaultPreset', DB_DOC_TIMEOUT_MS));
+    notifyNas('preset', 'default');
   } finally { db.close(); }
 }
 
@@ -268,7 +292,7 @@ export async function completeLegacyPresetOnboarding(preset: ProjectPreset | nul
   const validated = preset === null ? null : parsePreset(preset);
   const db = await openDB();
   try {
-    return await trackWrite(new Promise<ProjectPreset>((resolve, reject) => {
+    const completedPreset = await trackWrite(new Promise<ProjectPreset>((resolve, reject) => {
       const tx = db.transaction(SETTINGS_STORE_NAME, 'readwrite');
       const timer = setTimeout(() => { try { tx.abort(); } catch { /* 已完成的事务以真实终态为准。 */ } }, DB_OP_TIMEOUT_MS);
       const store = tx.objectStore(SETTINGS_STORE_NAME);
@@ -291,6 +315,8 @@ export async function completeLegacyPresetOnboarding(preset: ProjectPreset | nul
       tx.oncomplete = () => { clearTimeout(timer); resolve(result); };
       tx.onerror = tx.onabort = () => { clearTimeout(timer); reject(error ?? tx.error ?? new Error('保存模板选择失败')); };
     }));
+    notifyNas('preset', 'default');
+    return completedPreset;
   } catch (error) {
     recordError({ type: 'manual', message: error instanceof Error ? error.message : String(error), context: 'db:completeLegacyPresetOnboarding' });
     throw error;
@@ -573,7 +599,25 @@ export async function listBackupProjectIds(): Promise<string[]> {
 
 export interface BackupRestoreResult { status: 'restored' | 'skipped'; message: string }
 /** 仅由已校验预览后的确认操作调用；同一系统、图片及摘要要么全部提交，要么全部回滚。 */
+function sameBackupGroup(a: unknown, b: ProjectGroup): boolean {
+  // 自托管服务会按键排序，字段顺序不应改变归属判断；数组顺序和额外字段仍参与比较。
+  const encode = (value: unknown) => JSON.stringify(value, (_, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+  return encode(a) === encode(b);
+}
+
 export async function restoreBackup(opened: OpenedBackup, options: { restoreDefaultPreset: boolean }): Promise<BackupRestoreResult> {
+  return restoreSnapshot(opened, options);
+}
+
+type RestoreContent = { manifest: { kind: 'project'; project: Omit<ProjectBackupSnapshot, 'images'> } | { kind: 'library'; metadata: LibraryBackupSnapshot }; images: StoredImage[] };
+
+export function restoreMirrorSnapshot({ images, ...project }: ProjectBackupSnapshot): Promise<BackupRestoreResult> {
+  return restoreSnapshot({ manifest: { kind: 'project', project }, images }, { restoreDefaultPreset: false, fromMirror: true });
+}
+
+async function restoreSnapshot(opened: RestoreContent, options: { restoreDefaultPreset: boolean; fromMirror?: boolean }): Promise<BackupRestoreResult> {
   const manifest = opened.manifest;
   const project = manifest.kind === 'project' ? manifest.project : null;
   if (project) {
@@ -605,13 +649,13 @@ export async function restoreBackup(opened: OpenedBackup, options: { restoreDefa
     const apply = () => {
       try {
         if (docRequest && docRequest.result !== undefined) { result = { status: 'skipped', message: '同 ID 系统已存在，未覆盖；如需补图请使用原数据包合并导入。' }; return; }
-        if (project && groupRequests.some((request, index) => request.result !== undefined && JSON.stringify(request.result) !== JSON.stringify(groups[index]))) {
+        if (project && groupRequests.some((request, index) => request.result !== undefined && !sameBackupGroup(request.result, groups[index]))) {
           result = { status: 'skipped', message: '已有同 ID 项目组与副本内容冲突，未恢复此系统，请先核对归属。' }; return;
         }
         const conflicts: string[] = [];
         groups.forEach((group, index) => {
           if (groupRequests[index].result === undefined) groupStore.add(group);
-          else if (JSON.stringify(groupRequests[index].result) !== JSON.stringify(group)) conflicts.push(group.projectName);
+          else if (!sameBackupGroup(groupRequests[index].result, group)) conflicts.push(group.projectName);
         });
         const preset = project ? project.defaultPreset : manifest.kind === 'library' ? manifest.metadata.defaultPreset : null;
         if (options.restoreDefaultPreset && preset && presetRequest.result === undefined) settings.add(preset);
@@ -628,6 +672,11 @@ export async function restoreBackup(opened: OpenedBackup, options: { restoreDefa
     for (const request of reads) request.onsuccess = () => { if (--remaining === 0) apply(); };
     tx.oncomplete = () => {
       clearTimeout(timer); db.close();
+      if (!options.fromMirror && result.status === 'restored') {
+        if (project) notifyNas('project', project.document.id);
+        groups.forEach(group => notifyNas('group', group.id));
+        if (options.restoreDefaultPreset) notifyNas('preset', 'default');
+      }
       void inspectStorageHistory(true).then(warning => {
         if (warning) {
           recordError({ type: 'manual', message: warning, context: 'db:restoreBackup:history' });
@@ -905,7 +954,7 @@ export async function saveProject(doc: ProjectDocument): Promise<void> {
       tx.objectStore(PROJECTS_STORE_NAME).put(normalizedDoc);
       tx.objectStore(PROJECT_SUMMARIES_STORE_NAME).put(toProjectSummary(normalizedDoc));
     }, (error) => { failure = error; });
-    tx.oncomplete = () => { db.close(); markReferenceFormSaved([normalizedDoc]); resolve(); };
+    tx.oncomplete = () => { db.close(); markReferenceFormSaved([normalizedDoc]); notifyNas('project', normalizedDoc.id); resolve(); };
     tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('保存事务已中止')); };
     tx.onerror = () => { db.close(); reject(failure ?? tx.error); };
   }), 'saveProject', DB_DOC_TIMEOUT_MS));
@@ -917,7 +966,7 @@ export async function saveProjectGroup(group: ProjectGroup): Promise<void> {
   return trackWrite(withTimeout(new Promise<void>((resolve, reject) => {
     const tx = db.transaction(PROJECT_GROUPS_STORE_NAME, 'readwrite');
     tx.objectStore(PROJECT_GROUPS_STORE_NAME).put(normalizedGroup);
-    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.oncomplete = () => { db.close(); notifyNas('group', normalizedGroup.id); resolve(); };
     tx.onerror = () => { db.close(); reject(tx.error); };
   }), 'saveProjectGroup', DB_DOC_TIMEOUT_MS));
 }
@@ -957,6 +1006,8 @@ export async function createProjectGroupWithSystems(
     done();
   });
   markReferenceFormSaved(projects);
+  notifyNas('group', group.id);
+  projects.forEach((project) => notifyNas('project', project.id));
   return projects;
 }
 
@@ -1018,6 +1069,8 @@ export async function convertIndependentSystemToGroup(sourceId: string, values: 
     };
   });
   markReferenceFormSaved(projects);
+  if (projects[0]?.groupId) notifyNas('group', projects[0].groupId);
+  projects.forEach((project) => notifyNas('project', project.id));
   return projects;
 }
 
@@ -1038,6 +1091,7 @@ export async function createSystemForGroup(group: ProjectGroup, systemName: stri
 export async function updateProjectGroupAndSystems(group: ProjectGroup): Promise<void> {
   const normalizedGroup = normalizeProjectGroup({ ...group, updatedAt: Date.now() });
   const db = await openDB();
+  const synchronizedSystemIds: string[] = [];
   return trackWrite(withTimeout(new Promise<void>((resolve, reject) => {
     const tx = db.transaction([PROJECT_GROUPS_STORE_NAME, PROJECTS_STORE_NAME, PROJECT_SUMMARIES_STORE_NAME], 'readwrite');
     const groupsStore = tx.objectStore(PROJECT_GROUPS_STORE_NAME);
@@ -1047,6 +1101,7 @@ export async function updateProjectGroupAndSystems(group: ProjectGroup): Promise
     const matchingSystems = projectsStore.index('groupId').getAll(normalizedGroup.id);
     matchingSystems.onsuccess = () => {
       const systems = (matchingSystems.result as ProjectDocument[]).map(normalizeProjectDocument);
+      synchronizedSystemIds.push(...systems.map((system) => system.id));
       const requiredProfile = normalizeProfile(normalizedGroup.profile).unitFieldRequired
         ? normalizeProfile(normalizedGroup.profile) : systems.map((system) => normalizeProfile(system.profile)).find((profile) => profile.unitFieldRequired);
       if (requiredProfile && !normalizedGroup.unitName.trim()) {
@@ -1072,7 +1127,12 @@ export async function updateProjectGroupAndSystems(group: ProjectGroup): Promise
       });
     };
     matchingSystems.onerror = () => reject(matchingSystems.error);
-    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.oncomplete = () => {
+      db.close();
+      notifyNas('group', normalizedGroup.id);
+      synchronizedSystemIds.forEach((id) => notifyNas('project', id));
+      resolve();
+    };
     tx.onerror = tx.onabort = () => { db.close(); reject(validationError ?? tx.error ?? new Error('更新项目组失败')); };
   }), 'updateProjectGroupAndSystems', DB_DOC_TIMEOUT_MS));
 }
@@ -1129,13 +1189,14 @@ export async function deleteProject(projectId: string): Promise<void> {
     tx.objectStore(PROJECTS_STORE_NAME).delete(projectId);
     tx.objectStore(PROJECT_SUMMARIES_STORE_NAME).delete(projectId);
     deleteImagesOfProject(tx.objectStore(IMAGES_STORE_NAME), projectId);
-    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.oncomplete = () => { db.close(); notifyNas('project-delete', projectId); resolve(); };
     tx.onerror = () => { db.close(); reject(tx.error); };
   }), 'deleteProject', DB_DOC_TIMEOUT_MS));
 }
 
 export async function deleteProjectGroup(groupId: string): Promise<void> {
   const db = await openDB();
+  const deletedSystemIds: string[] = [];
   return trackWrite(withTimeout(new Promise<void>((resolve, reject) => {
     const tx = db.transaction([PROJECT_GROUPS_STORE_NAME, PROJECTS_STORE_NAME, PROJECT_SUMMARIES_STORE_NAME, IMAGES_STORE_NAME], 'readwrite');
     tx.objectStore(PROJECT_GROUPS_STORE_NAME).delete(groupId);
@@ -1145,13 +1206,19 @@ export async function deleteProjectGroup(groupId: string): Promise<void> {
     const matchingSystems = projectsStore.index('groupId').getAllKeys(groupId);
     matchingSystems.onsuccess = () => {
       (matchingSystems.result as IDBValidKey[]).forEach((systemId) => {
+        deletedSystemIds.push(String(systemId));
         projectsStore.delete(systemId);
         summariesStore.delete(systemId);
         deleteImagesOfProject(imagesStore, String(systemId));
       });
     };
     matchingSystems.onerror = () => reject(matchingSystems.error);
-    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.oncomplete = () => {
+      db.close();
+      deletedSystemIds.forEach((id) => notifyNas('project-delete', id));
+      notifyNas('group-delete', groupId);
+      resolve();
+    };
     tx.onerror = () => { db.close(); reject(tx.error); };
   }), 'deleteProjectGroup', DB_DOC_TIMEOUT_MS));
 }
@@ -1257,7 +1324,7 @@ export async function addImageToProject(
       }
     };
     docRequest.onerror = () => { failure = docRequest.error ?? new Error('读取项目失败'); };
-    tx.oncomplete = () => { clearTimeout(timer); db.close(); resolve(); };
+    tx.oncomplete = () => { clearTimeout(timer); db.close(); notifyNas('project', projectId); resolve(); };
     tx.onabort = () => {
       clearTimeout(timer); db.close();
       const error = failure ?? tx.error ?? new Error('图片保存事务已中止');
@@ -1302,7 +1369,11 @@ export async function removeImageFromProject(
       tx.objectStore(PROJECT_SUMMARIES_STORE_NAME).put(toProjectSummary(doc));
     };
     docRequest.onerror = () => { failure = docRequest.error ?? new Error('读取项目失败'); };
-    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.oncomplete = () => {
+      db.close();
+      notifyNas('project', projectId);
+      resolve();
+    };
     tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('图片删除事务已中止')); };
     tx.onerror = () => { db.close(); reject(failure ?? tx.error); };
   }), 'removeImageFromProject', DB_DOC_TIMEOUT_MS));
@@ -1378,7 +1449,7 @@ export function commitProjectArchive(projectId: string, expectedImageIds: string
         fail(error instanceof Error ? error.message : '归档提交失败');
       }
     };
-  });
+  }).then(() => { notifyNas('project', projectId); });
 }
 
 /**
@@ -1411,7 +1482,7 @@ export function restoreProjectArchive(projectId: string, fingerprint: string, re
         fail(error instanceof Error ? error.message : '恢复写入失败');
       }
     };
-  });
+  }).then(() => { notifyNas('project', projectId); });
 }
 
 function isInspectableProject(raw: unknown): raw is ProjectDocument {
@@ -1600,7 +1671,7 @@ async function migrateProjectImages(projectId: string): Promise<boolean> {
       if (pending === 0) finish();
     };
     docRequest.onerror = () => { failure = docRequest.error ?? new Error('读取项目失败'); };
-    tx.oncomplete = () => { db.close(); resolve(migrated); };
+    tx.oncomplete = () => { db.close(); if (migrated) notifyNas('project', projectId); resolve(migrated); };
     tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('图片搬迁事务已中止')); };
     tx.onerror = () => { db.close(); reject(failure ?? tx.error); };
   }), 'migrateProjectImages', DB_DOC_TIMEOUT_MS));
@@ -1661,7 +1732,7 @@ export async function saveProjectWithImages(doc: ProjectDocument): Promise<void>
       tx.objectStore(PROJECTS_STORE_NAME).put(stripped);
       tx.objectStore(PROJECT_SUMMARIES_STORE_NAME).put(toProjectSummary(stripped));
     }, (error) => { failure = error; });
-    tx.oncomplete = () => { db.close(); markReferenceFormSaved([stripped]); resolve(); };
+    tx.oncomplete = () => { db.close(); markReferenceFormSaved([stripped]); notifyNas('project', stripped.id); resolve(); };
     tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('保存事务已中止')); };
     tx.onerror = () => { db.close(); reject(failure ?? tx.error); };
   }), 'saveProjectWithImages', DB_DOC_TIMEOUT_MS));

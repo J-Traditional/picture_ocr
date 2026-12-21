@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>证据采集平台 · 自托管镜像（只读）</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f1f3f7;
+      --surface: #ffffff;
+      --surface-soft: #f6f8fb;
+      --border: #e3e7ef;
+      --border-soft: #eaedf3;
+      --text: #1c2230;
+      --text-2: #475266;
+      --muted: #647084;
+      --muted-2: #5e6a7e;
+      --accent: #0b7068;
+      --accent-2: #0d9488;
+      --accent-soft: #eef9f7;
+      --accent-border: #b8e6e0;
+      --danger: #c53030;
+      --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 15px; -webkit-font-smoothing: antialiased; }
+    button, input { font-family: inherit; }
+    .craft-canvas {
+      min-height: 100vh;
+      background-color: var(--bg);
+      background-image: radial-gradient(rgba(15, 23, 42, 0.048) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .topbar {
+      background: rgba(255, 255, 255, 0.92);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(8px);
+    }
+    .topbar-inner { max-width: 1260px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
+    .brand-mark svg { width: 100%; height: 100%; display: block; }
+    .brand-title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand-sub { font-size: 12px; font-weight: 500; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); padding: 2px 8px; border-radius: 999px; }
+    .brand-desc { margin-top: 3px; font-size: 12px; color: var(--muted-2); }
+    .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); white-space: nowrap; }
+    .wrap { max-width: 1260px; margin: 0 auto; padding: 20px 24px 56px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); display: flex; align-items: center; gap: 12px; }
+    .stat-icon { width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-value { font-size: 22px; line-height: 1.25; font-weight: 700; margin-top: 2px; font-family: var(--font-mono), var(--font-sans); font-variant-numeric: tabular-nums; }
+    .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; background: rgba(255, 255, 255, 0.85); border: 1px solid var(--border); border-radius: 14px; padding: 8px 10px; }
+    .search-wrap { flex: 1; min-width: 220px; position: relative; }
+    .search-wrap svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted-2); pointer-events: none; }
+    .search-wrap input { width: 100%; padding: 9px 12px 9px 34px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; background: var(--surface-soft); color: var(--text); outline: none; }
+    .search-wrap input:focus { border-color: var(--accent-2); background: #fff; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1); }
+    button { border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s; }
+    button:hover { background: #e2f4f0; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .updated { color: var(--muted-2); font-size: 12px; white-space: nowrap; padding: 0 4px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; align-items: start; }
+    .project-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); display: flex; flex-direction: column; min-width: 0; }
+    .project-head { padding: 16px 16px 12px; display: flex; gap: 12px; align-items: flex-start; }
+    .project-mark { width: 42px; height: 42px; flex: 0 0 auto; border-radius: 12px; background: #f3f6f9; border: 1px solid #dce5ef; display: flex; align-items: center; justify-content: center; color: var(--accent); }
+    .project-title-wrap { min-width: 0; flex: 1; }
+    .project-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 700; letter-spacing: -0.01em; word-break: break-word; }
+    .project-meta { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: var(--muted); line-height: 1.6; word-break: break-word; }
+    .code-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .inset { margin: 0 16px 12px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: #0b665f; border-radius: 12px; padding: 9px 12px; font-size: 12px; line-height: 1.7; }
+    .card-meta-row { padding: 0 16px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); white-space: nowrap; }
+    .chip-strong { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .time { margin-left: auto; font-size: 11px; color: var(--muted-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .systems { border-top: 1px solid var(--border-soft); }
+    .system { border-bottom: 1px solid var(--border-soft); }
+    .system:last-child { border-bottom: 0; }
+    .system summary { list-style: none; cursor: pointer; padding: 11px 16px; display: flex; align-items: center; gap: 10px; user-select: none; transition: background .15s; }
+    .system summary::-webkit-details-marker { display: none; }
+    .system summary:hover { background: #fafbfd; }
+    .system-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); flex: 0 0 auto; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12); }
+    .system-main { min-width: 0; flex: 1; }
+    .system-name { display: block; font-size: 14px; font-weight: 650; color: var(--text); word-break: break-word; }
+    .system-sub { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 11px; color: var(--muted-2); }
+    .chevron { color: var(--muted-2); transition: transform .2s; flex: 0 0 auto; }
+    .system[open] .chevron { transform: rotate(90deg); }
+    .system-body { padding: 0 16px 14px 34px; }
+    .system-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 11px; color: var(--muted); }
+    .system-links a { color: var(--accent); text-decoration: none; }
+    .system-links a:hover { text-decoration: underline; }
+    .image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; }
+    .image-card { border: 1px solid var(--border); border-radius: 11px; overflow: hidden; background: var(--surface-soft); display: flex; flex-direction: column; min-width: 0; transition: border-color .15s, box-shadow .15s; }
+    .image-card:hover { border-color: #c7d5e6; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); }
+    .image-card a.thumb { display: flex; height: 120px; background: #eef1f4; align-items: center; justify-content: center; overflow: hidden; }
+    .image-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .image-info { padding: 7px 9px 9px; font-size: 11px; color: var(--muted); line-height: 1.6; word-break: break-word; }
+    .image-name { color: var(--text-2); font-weight: 500; margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .image-size { color: var(--muted-2); }
+    .image-caption { color: var(--muted); margin-top: 2px; }
+    .image-actions { margin-top: 5px; display: flex; gap: 8px; }
+    .image-actions a { color: var(--accent); text-decoration: none; font-weight: 500; }
+    .image-actions a:hover { text-decoration: underline; }
+    .empty-inline { border: 1px dashed var(--border); border-radius: 10px; padding: 16px; text-align: center; color: var(--muted-2); font-size: 12px; }
+    .empty-state { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 48px 20px; text-align: center; color: var(--muted); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .empty-state strong { display: block; color: var(--text); font-size: 16px; margin-bottom: 6px; }
+    .error { background: #fff5f5; border: 1px solid #f5c6ca; color: var(--danger); border-radius: 12px; padding: 11px 14px; margin-bottom: 16px; font-size: 13px; }
+    footer { margin-top: 28px; color: var(--muted-2); font-size: 12px; line-height: 1.8; text-align: center; }
+    button, .search-wrap input, .system summary { min-height: 44px; }
+    .system-links { align-items: center; overflow-wrap: anywhere; }
+    .system-links, .system-sub, .image-info, .chip, .time { font-size: 12px; }
+    .system-links a, .image-actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .thumb:focus-visible, .system summary:focus-visible { outline-offset: -2px; }
+    .image-error { color: var(--danger); font-size: 12px; padding: 12px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+    @media (max-width: 640px) {
+      .topbar-inner, .wrap { padding-left: 14px; padding-right: 14px; }
+      .cards { grid-template-columns: minmax(0, 1fr); }
+      .search-wrap { min-width: 0; flex-basis: 150px; }
+      .search-wrap input { font-size: 16px; }
+      .system-body { padding-left: 16px; }
+      .image-card a.thumb { height: 140px; }
+    }
+  </style>
+</head>
+<body>
+<div class="craft-canvas">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+            <rect x="6" y="6" width="116" height="116" rx="28" fill="#f3f6f9" stroke="#d8e1eb" stroke-width="2.5"/>
+            <rect x="34" y="25" width="66" height="60" rx="13" fill="#bde3dc" transform="rotate(8 67 55)"/>
+            <rect x="26" y="38" width="68" height="62" rx="13" fill="#ffffff" stroke="#8dc8bf" stroke-width="3"/>
+            <rect x="35" y="47" width="50" height="32" rx="7" fill="#4a9a92"/>
+            <path d="M35 72.5c8-6.5 16-8.5 24-4s16 2 26-5.5V72a7 7 0 0 1-7 7H42a7 7 0 0 1-7-6.5Z" fill="#a8ddd5" fill-opacity="0.88"/>
+            <circle cx="48" cy="57.5" r="4.2" fill="#eef9f7"/>
+            <rect x="36" y="86.5" width="22" height="4.5" rx="2.25" fill="#cde5e1"/>
+            <circle cx="80" cy="88.75" r="3" fill="#4a9a92"/>
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">证据采集平台 <span class="brand-sub">自托管镜像</span></h1>
+          <div class="brand-desc">按项目查看已同步的系统和截图原文件</div>
+        </div>
+      </div>
+      <span class="badge">只读</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="error" class="error" role="alert" hidden></div>
+    <section class="stats" aria-label="存储统计">
+      <div class="stat">
+        <span class="stat-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+        <div><div class="stat-label">项目卡片</div><div class="stat-value" id="statProjects">-</div></div>
+      </div>
+      <div class="stat">
+        <span class="stat-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg></span>
+        <div><div class="stat-label">截图文件</div><div class="stat-value" id="statImages">-</div></div>
+      </div>
+      <div class="stat">
+        <span class="stat-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span>
+        <div><div class="stat-label">截图总大小</div><div class="stat-value" id="statSize">-</div></div>
+      </div>
+      <div class="stat">
+        <span class="stat-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 5 9-5"/></svg></span>
+        <div><div class="stat-label">项目组</div><div class="stat-value" id="statGroups">-</div></div>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <div class="search-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search" type="search" aria-label="搜索项目、编号、单位、系统或图片" placeholder="搜索项目、编号、单位、系统或图片…" disabled />
+      </div>
+      <button id="refresh" type="button">刷新</button>
+      <span class="updated" role="status" id="updated"></span>
+    </div>
+
+    <section id="projects" class="cards" aria-live="polite"></section>
+
+    <footer>
+      此页只读，统计仅包含当前镜像。本机删除不会联动删除服务器上的旧文件，实际磁盘占用可能更高。
+    </footer>
+  </main>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let library = null;
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtBytes = (n) => {
+    if (!Number.isFinite(n) || n <= 0) return '0 B';
+    if (n > 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n > 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  };
+  const fmtTime = (value) => {
+    if (!value) return '';
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false });
+  };
+  const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
+  const validImage = (image) => validId(image?.imageId) && typeof image.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(image.sha256);
+  const imageMeta = (doc) => {
+    const map = new Map();
+    for (const asset of doc.assets || []) {
+      for (const item of asset.items || []) {
+        for (const image of item.images || []) {
+          map.set(image.id, { fileName: image.fileName || image.id, caption: image.caption || '', item: item.label || '', asset: asset.name || '' });
+        }
+      }
+    }
+    return map;
+  };
+  const countAssets = (doc) => (doc.assets || []).length;
+  const countItems = (doc) => (doc.assets || []).reduce((n, asset) => n + (asset.items || []).length, 0);
+
+  function buildProjectCards() {
+    const groups = (library && library.groups) || [];
+    const groupMap = new Map(groups.map((g) => [g.id, g]));
+    const cardMap = new Map();
+    for (const group of groups) {
+      cardMap.set(group.id, { key: group.id, group, systems: [] });
+    }
+    for (const entry of (library && library.projects) || []) {
+      const doc = entry.document || {};
+      const images = entry.images || [];
+      const gid = doc.groupId || null;
+      const key = gid || `single:${doc.id}`;
+      if (!cardMap.has(key)) {
+        cardMap.set(key, {
+          key,
+          group: gid ? groupMap.get(gid) || null : null,
+          systems: [],
+        });
+      }
+      cardMap.get(key).systems.push({ doc, images });
+    }
+    const cards = Array.from(cardMap.values());
+    // 有系统的项目在前，空项目组放后面
+    cards.sort((a, b) => {
+      if ((a.systems.length === 0) !== (b.systems.length === 0)) return a.systems.length === 0 ? 1 : -1;
+      const ta = Math.max(a.group?.updatedAt || 0, ...a.systems.map((s) => s.doc.updatedAt || 0));
+      const tb = Math.max(b.group?.updatedAt || 0, ...b.systems.map((s) => s.doc.updatedAt || 0));
+      return tb - ta;
+    });
+    return cards;
+  }
+
+  function renderSystem(system, query) {
+    const doc = system.doc;
+    const meta = doc.meta || {};
+    const images = system.images || [];
+    const refs = imageMeta(doc);
+    const totalSize = images.reduce((sum, image) => sum + (Number(image.size) || 0), 0);
+    const searchText = [
+      doc.id, meta.systemName, meta.projectName, meta.projectCode, meta.unitName,
+      ...images.map((i) => i.imageId),
+      ...Array.from(refs.values()).map((r) => `${r.fileName} ${r.caption} ${r.asset} ${r.item}`),
+    ].join(' ').toLowerCase();
+    if (query && !searchText.includes(query)) return '';
+    const imageHtml = images.length ? images.map((image) => {
+      const ref = refs.get(image.imageId) || {};
+      if (!validImage(image)) return '<div class="image-error">截图标识或摘要无效，无法查看原文件。</div>';
+      const url = `/api/nas/projects/${encodeURIComponent(doc.id)}/images/${encodeURIComponent(image.imageId)}?sha256=${encodeURIComponent(image.sha256)}`;
+      const fileName = ref.fileName || image.imageId;
+      return `<div class="image-card">
+        <a class="thumb" href="${url}" target="_blank" rel="noopener"><img loading="lazy" src="${url}" alt="${esc(fileName)}" /></a>
+        <div class="image-info">
+          <div class="image-name" title="${esc(fileName)}">${esc(fileName)}</div>
+          <div class="image-size">${esc(image.mimeType || '')} · ${fmtBytes(Number(image.size) || 0)}</div>
+          ${ref.asset || ref.item ? `<div>${esc([ref.asset, ref.item].filter(Boolean).join(' / '))}</div>` : ''}
+          ${ref.caption ? `<div class="image-caption">备注：${esc(ref.caption)}</div>` : ''}
+          <div class="image-actions">
+            <a href="${url}" target="_blank" rel="noopener">查看</a>
+            <a href="${url}" download="${esc(fileName)}">下载</a>
+          </div>
+        </div>
+      </div>`;
+    }).join('') : '<div class="empty-inline" style="grid-column:1/-1">该系统暂无截图文件</div>';
+
+    return `<details class="system" open>
+      <summary>
+        <span class="system-dot" aria-hidden="true"></span>
+        <div class="system-main">
+          <span class="system-name">${esc(meta.systemName || meta.projectName || doc.id)}</span>
+          <div class="system-sub">
+            <span>${esc(countAssets(doc))} 项资产 · ${esc(countItems(doc))} 个检查项</span>
+            <span>${images.length} 张截图 · ${fmtBytes(totalSize)}</span>
+            ${doc.archive ? '<span style="color:#b45309">已归档</span>' : ''}
+            <span>更新于 ${esc(fmtTime(doc.updatedAt))}</span>
+          </div>
+        </div>
+        <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </summary>
+      <div class="system-body">
+        <div class="system-links">
+          <span>项目：${esc(meta.projectName || '')}</span>
+          ${meta.unitName ? `<span>单位：${esc(meta.unitName)}</span>` : ''}
+          ${meta.reportDate ? `<span>日期：${esc(meta.reportDate)}</span>` : ''}
+          <a href="/api/nas/projects/${encodeURIComponent(doc.id)}" target="_blank" rel="noopener">查看 project.json</a>
+        </div>
+        <div class="image-grid">${imageHtml}</div>
+      </div>
+    </details>`;
+  }
+
+  function renderCard(card, query) {
+    const systems = card.systems || [];
+    const group = card.group || {};
+    const firstMeta = systems[0]?.doc?.meta || {};
+    const isIndependent = systems.length === 1 && !systems[0]?.doc?.groupId && !card.group;
+    const title = isIndependent
+      ? (firstMeta.projectName || firstMeta.systemName || systems[0]?.doc?.id || '未命名项目')
+      : (group.projectName || firstMeta.projectName || systems[0]?.doc?.id || '未命名项目');
+    const projectCode = group.projectCode || firstMeta.projectCode || '';
+    const unitName = group.unitName || firstMeta.unitName || '';
+    const reportDate = group.reportDate || firstMeta.reportDate || '';
+    const imageCount = systems.reduce((sum, s) => sum + (s.images?.length || 0), 0);
+    const totalSize = systems.reduce((sum, s) => sum + (s.images || []).reduce((n, i) => n + (Number(i.size) || 0), 0), 0);
+    const updatedAt = Math.max(group.updatedAt || 0, ...systems.map((s) => s.doc?.updatedAt || 0));
+    const projectSearch = [title, projectCode, unitName, reportDate, docIdList(systems)].join(' ').toLowerCase();
+    const renderedSystems = systems.map((s) => renderSystem(s, query && !projectSearch.includes(query) ? query : '')).filter(Boolean);
+    if (query && !projectSearch.includes(query) && renderedSystems.length === 0) return '';
+    const systemHtml = renderedSystems.length
+      ? renderedSystems.join('')
+      : '<div style="padding:16px"><div class="empty-inline">该项目暂无系统数据</div></div>';
+    return `<article class="project-card">
+      <div class="project-head">
+        <span class="project-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        </span>
+        <div class="project-title-wrap">
+          <h2 class="project-title">${esc(title)}</h2>
+          <div class="project-meta">
+            ${projectCode ? `<span class="code-badge">${esc(projectCode)}</span>` : ''}
+            ${unitName ? `<span>${esc(unitName)}</span>` : ''}
+            ${reportDate ? `<span>报告日期：${esc(reportDate)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="card-meta-row">
+        <span class="chip chip-strong">${systems.length} 个系统</span>
+        <span class="chip">${imageCount} 张截图</span>
+        <span class="chip">${fmtBytes(totalSize)}</span>
+        <span class="time">更新于 ${esc(fmtTime(updatedAt))}</span>
+      </div>
+      <div class="systems">${systemHtml}</div>
+    </article>`;
+  }
+
+  function docIdList(systems) {
+    return (systems || []).map((s) => s.doc?.id || '').join(' ');
+  }
+
+  function render() {
+    const query = ($('search').value || '').trim().toLowerCase();
+    const allCards = buildProjectCards();
+    const html = allCards.map((card) => renderCard(card, query)).filter(Boolean).join('');
+    const allProjects = (library && library.projects) || [];
+    const groups = (library && library.groups) || [];
+    let totalImages = 0;
+    let totalSize = 0;
+    for (const entry of allProjects) {
+      for (const image of entry.images || []) {
+        totalImages += 1;
+        totalSize += Number(image.size) || 0;
+      }
+    }
+    $('statProjects').textContent = String(allCards.length);
+    $('statImages').textContent = String(totalImages);
+    $('statSize').textContent = fmtBytes(totalSize);
+    $('statGroups').textContent = String(groups.length);
+    $('projects').innerHTML = html || (query
+      ? '<div class="empty-state" style="grid-column:1/-1"><strong>没有匹配的项目</strong>请更换关键词或清空搜索框。</div>'
+      : '<div class="empty-state" style="grid-column:1/-1"><strong>暂无项目数据</strong>在存储设置中启用自托管镜像并同步后，刷新此页查看。</div>');
+  }
+
+  async function load() {
+    $('error').hidden = true;
+    $('refresh').disabled = true;
+    $('search').disabled = true;
+    $('updated').textContent = '正在读取自托管镜像…';
+    try {
+      const response = await fetch('/api/nas/library', { cache: 'no-store', credentials: 'same-origin', redirect: 'error' });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!Array.isArray(data?.projects) || !Array.isArray(data.groups) || data.ok === false ||
+          !data.projects.every(entry => validId(entry?.document?.id) && Array.isArray(entry.images))) throw new Error();
+      library = data;
+      render();
+      $('search').disabled = false;
+      $('updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    } catch {
+      library = null;
+      $('projects').textContent = '';
+      $('updated').textContent = '';
+      for (const id of ['statProjects', 'statImages', 'statSize', 'statGroups']) $(id).textContent = '-';
+      $('error').hidden = false;
+      $('error').textContent = '读取自托管镜像失败，请检查只读授权、服务连接和镜像完整性后刷新。';
+    } finally {
+      $('refresh').disabled = false;
+    }
+  }
+
+  $('projects').addEventListener('error', event => {
+    if (!(event.target instanceof HTMLImageElement)) return;
+    const thumb = event.target.closest('.thumb');
+    if (!thumb) return;
+    thumb.removeAttribute('href');
+    thumb.classList.add('image-error');
+    thumb.textContent = '截图加载失败，请刷新后重试。';
+  }, true);
+  $('refresh').addEventListener('click', load);
+  $('search').addEventListener('input', render);
+  load();
+})();
+</script>
+</body>
+</html>

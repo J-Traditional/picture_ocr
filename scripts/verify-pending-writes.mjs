@@ -87,9 +87,15 @@ try {
 // ---------- 2) db.ts 写入路径接入 ----------
 const db = read('src/utils/db.ts');
 check('db 引入 trackWrite', /import\s*\{[^}]*trackWrite[^}]*\}\s*from\s*'\.\/pendingWrites'/.test(db));
-for (const fn of ['saveProject', 'saveProjectGroup', 'updateProjectGroupAndSystems', 'deleteProject', 'deleteProjectGroup', 'restoreBackup']) {
+for (const fn of ['saveProject', 'saveProjectGroup', 'updateProjectGroupAndSystems', 'deleteProject', 'deleteProjectGroup']) {
   const body = db.split(`export async function ${fn}`)[1]?.split('\nexport ')[0] ?? '';
   check(`${fn} 计入未完成写入`, /trackWrite\(/.test(body));
+}
+const restoreHelper = db.split('async function restoreSnapshot(')[1]?.split('\n}')[0] ?? '';
+check('恢复事务计入未完成写入', /return trackWrite\(/.test(restoreHelper));
+for (const fn of ['restoreBackup', 'restoreMirrorSnapshot']) {
+  const body = db.split(`function ${fn}(`)[1]?.split('\n}')[0] ?? '';
+  check(`${fn} 经受保护的恢复事务写入`, /return restoreSnapshot\(/.test(body));
 }
 // 归档提交/恢复走 runArchiveTransaction，该 helper 必须经 trackWrite；两条路径必须经该 helper。
 const archiveHelper = db.split('function runArchiveTransaction')[1]?.split('\nfunction ')[0] ?? '';

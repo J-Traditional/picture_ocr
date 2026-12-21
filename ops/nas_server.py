@@ -122,6 +122,44 @@ def find_image_file(project_id: str, image_id: str) -> Path | None:
     return None
 
 
+
+def validate_project_document(payload: object, project_id: str) -> None:
+    if not isinstance(payload, dict) or payload.get("id") != project_id:
+        raise ValueError("project id mismatch")
+    meta = payload.get("meta")
+    if not isinstance(meta, dict) or not all(isinstance(meta.get(k), str) for k in ("projectCode", "projectName", "unitName", "systemName", "reportDate")):
+        raise ValueError("invalid project document: meta")
+    for key in ("createdAt", "updatedAt"):
+        value = payload.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"invalid project document: {key}")
+    if not isinstance(payload.get("categories"), list) or not isinstance(payload.get("assets"), list):
+        raise ValueError("invalid project document: categories/assets")
+    group_id = payload.get("groupId")
+    if group_id is not None and (not isinstance(group_id, str) or not group_id):
+        raise ValueError("invalid project document: groupId")
+    archive = payload.get("archive")
+    if archive is not None and not isinstance(archive, dict):
+        raise ValueError("invalid project document: archive")
+
+
+def validate_group_document(payload: object, group_id: str) -> None:
+    if not isinstance(payload, dict) or payload.get("id") != group_id:
+        raise ValueError("group id mismatch")
+    if not all(isinstance(payload.get(k), str) for k in ("projectCode", "projectName", "unitName", "reportDate")):
+        raise ValueError("invalid group document")
+    for key in ("createdAt", "updatedAt"):
+        value = payload.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"invalid group document: {key}")
+
+
+def validate_preset_document(payload: object) -> None:
+    if not isinstance(payload, dict) or payload.get("version") != 1 or not isinstance(payload.get("name"), str) or not payload.get("name", "").strip():
+        raise ValueError("invalid preset document")
+    if not isinstance(payload.get("categories"), list) or not isinstance(payload.get("profile"), dict):
+        raise ValueError("invalid preset document")
+
 def write_json(path: Path, payload: object) -> None:
     raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
     atomic_write(path, raw)
@@ -251,9 +289,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     if method == "PUT":
                         payload = self._read_json()
-                        if not isinstance(payload, dict) or payload.get("id") != project_id:
-                            self._error(400, "project id mismatch")
-                            return
+                        validate_project_document(payload, project_id)
                         with LOCK:
                             write_json(project_dir(project_id) / "project.json", payload)
                         self._json(200, {"ok": True})
@@ -333,9 +369,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if method == "PUT":
                     payload = self._read_json()
-                    if not isinstance(payload, dict) or payload.get("id") != group_id:
-                        self._error(400, "group id mismatch")
-                        return
+                    validate_group_document(payload, group_id)
                     with LOCK:
                         write_json(path, payload)
                     self._json(200, {"ok": True})
@@ -361,9 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if method == "PUT":
                     payload = self._read_json()
-                    if not isinstance(payload, dict):
-                        self._error(400, "invalid preset")
-                        return
+                    validate_preset_document(payload)
                     with LOCK:
                         write_json(path, payload)
                     self._json(200, {"ok": True})

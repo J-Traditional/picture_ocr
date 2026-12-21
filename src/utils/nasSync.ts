@@ -24,6 +24,7 @@ import {
 } from './imageStore';
 import { blobToDataUrl, dataUrlToBlob } from './imageCompression';
 import type { OpenedBackup } from './backupFormat';
+import { validateBackupDocument, validateBackupGroup } from './backupValidation';
 
 const API = '/api/nas';
 const PROJECT_SYNC_DELAY_MS = 1200;
@@ -342,6 +343,7 @@ export async function syncAllToNas(): Promise<NasSyncReport> {
 export interface NasRestoreReport {
   restored: number;
   skipped: number;
+  invalid: number;
   failed: number;
 }
 
@@ -356,13 +358,22 @@ export async function restoreMissingFromNas(): Promise<NasRestoreReport> {
   const preset = await getDefaultPreset();
   let restored = 0;
   let skipped = 0;
+  let invalid = 0;
   let failed = 0;
 
   for (const entry of library.projects ?? []) {
     const doc = entry.document;
-    if (!doc?.id) continue;
+    if (!doc?.id) { invalid += 1; continue; }
     if (localIds.has(doc.id)) { skipped += 1; continue; }
     try {
+      try {
+        validateBackupDocument(doc, doc.id);
+        const docGroup = doc.groupId ? groups.get(doc.groupId) ?? null : null;
+        if (docGroup) validateBackupGroup(docGroup);
+      } catch {
+        invalid += 1;
+        continue;
+      }
       const records: StoredImage[] = [];
       for (const meta of entry.images ?? []) {
         const response = await nasFetch(`/projects/${enc(doc.id)}/images/${enc(meta.imageId)}`);
@@ -404,5 +415,5 @@ export async function restoreMissingFromNas(): Promise<NasRestoreReport> {
       setState({ lastError: messageOf(error) });
     }
   }
-  return { restored, skipped, failed };
+  return { restored, skipped, invalid, failed };
 }

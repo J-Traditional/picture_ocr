@@ -66,13 +66,14 @@ export const NasSyncPanel: React.FC = () => {
     try {
       const report = await restoreMissingFromNas();
       await refreshHealth();
+      const invalidNote = report.invalid > 0 ? `，跳过 ${report.invalid} 个无效条目` : '';
       if (report.failed > 0) {
-        showToast(`恢复完成：${report.restored} 个系统，${report.failed} 个失败。`, 'error');
+        showToast(`恢复完成：${report.restored} 个系统，${report.failed} 个失败${invalidNote}。`, 'error');
       } else if (report.restored > 0) {
-        showToast(`已从飞牛恢复 ${report.restored} 个系统，页面即将刷新。`, 'success');
+        showToast(`已从飞牛恢复 ${report.restored} 个系统${invalidNote}，页面即将刷新。`, 'success');
         window.setTimeout(() => window.location.reload(), 900);
       } else {
-        showToast(report.skipped > 0 ? '本机已有全部飞牛系统，无需恢复。' : '飞牛上没有可恢复的系统。', 'info');
+        showToast(report.skipped > 0 ? `本机已有全部飞牛系统，无需恢复${invalidNote}。` : `飞牛上没有可恢复的系统${invalidNote}。`, 'info');
       }
     } catch (error) {
       showToast(`恢复失败：${error instanceof Error ? error.message : String(error)}`, 'error');

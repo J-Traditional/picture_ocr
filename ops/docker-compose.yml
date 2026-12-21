@@ -1,0 +1,52 @@
+services:
+  picture-ocr:
+    build:
+      context: ..
+      dockerfile: ops/Dockerfile
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
+    image: picture-ocr:local
+    container_name: picture-ocr
+    restart: unless-stopped
+    depends_on:
+      - nas-api
+    ports:
+      - "${PICTURE_OCR_PORT:-8092}:8080"
+    mem_limit: 128m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nas-api:
+    image: python:3.12-slim-bookworm
+    container_name: picture-ocr-nas
+    command: ["python3", "-u", "/app/nas_server.py"]
+    restart: unless-stopped
+    environment:
+      NAS_DATA_DIR: /data
+      NAS_HOST: 0.0.0.0
+      NAS_PORT: "8787"
+      NAS_ADMIN_HTML: /app/nas_admin.html
+      TZ: Asia/Shanghai
+    ports:
+      - "${PICTURE_OCR_ADMIN_PORT:-8093}:8787"
+    volumes:
+      - ./nas_server.py:/app/nas_server.py:ro
+      - ./nas_admin.html:/app/nas_admin.html:ro
+      - "${PICTURE_OCR_DATA_DIR:-./data}:/data"
+    expose:
+      - "8787"
+    mem_limit: 256m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

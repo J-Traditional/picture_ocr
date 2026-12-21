@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>证据采集平台 · 飞牛存储后端</title>
+  <style>
+    :root { color-scheme: light; --bg:#f4f6f8; --card:#fff; --text:#1d2430; --muted:#6b7480; --line:#e5e9ef; --accent:#0f766e; --accent-soft:#e6f4f1; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:16px 24px; display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+    header h1 { font-size:18px; margin:0; }
+    header .sub { color:var(--muted); font-size:12px; margin-top:4px; }
+    .badge { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 10px; font-size:12px; background:var(--accent-soft); color:var(--accent); font-weight:600; }
+    .wrap { max-width:1200px; margin:0 auto; padding:20px 24px 48px; }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px; }
+    .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+    .stat .label { color:var(--muted); font-size:12px; }
+    .stat .value { font-size:24px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; }
+    .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+    .toolbar input { flex:1; min-width:220px; padding:9px 12px; border:1px solid var(--line); border-radius:9px; font-size:14px; background:#fff; }
+    button { border:1px solid rgba(15,118,110,.3); background:var(--accent-soft); color:var(--accent); border-radius:9px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+    button:hover { filter:brightness(.98); }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .project { background:var(--card); border:1px solid var(--line); border-radius:14px; margin-bottom:14px; overflow:hidden; }
+    .project-head { padding:14px 16px; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+    .project-title { font-size:16px; font-weight:700; }
+    .project-meta { color:var(--muted); font-size:12px; margin-top:5px; line-height:1.7; word-break:break-all; }
+    .project-meta a { color:var(--accent); text-decoration:none; }
+    .project-summary { color:var(--muted); font-size:12px; text-align:right; line-height:1.7; }
+    .images { padding:14px 16px; display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:12px; }
+    .image-card { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#fafbfc; display:flex; flex-direction:column; min-width:0; }
+    .image-card a.thumb { display:block; height:130px; background:#eef1f4; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+    .image-card img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
+    .image-info { padding:8px 10px; font-size:11px; color:var(--muted); line-height:1.6; word-break:break-all; }
+    .image-info a { color:var(--accent); text-decoration:none; }
+    .empty { background:#fff; border:1px dashed var(--line); border-radius:14px; padding:36px 20px; text-align:center; color:var(--muted); }
+    .error { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; border-radius:10px; padding:12px 14px; margin-bottom:16px; font-size:13px; }
+    footer { color:var(--muted); font-size:12px; margin-top:28px; line-height:1.8; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>飞牛存储后端 · 证据采集平台</h1>
+    <div class="sub">只读查看 <code>/vol2/1000/AI/picture_ocr_data</code> 中的项目与截图</div>
+  </div>
+  <span class="badge">仅内网访问 · 未加入 frpc</span>
+</header>
+<div class="wrap">
+  <div id="error" class="error" hidden></div>
+  <div class="stats">
+    <div class="stat"><div class="label">项目系统</div><div class="value" id="statProjects">-</div></div>
+    <div class="stat"><div class="label">截图文件</div><div class="value" id="statImages">-</div></div>
+    <div class="stat"><div class="label">截图总大小</div><div class="value" id="statSize">-</div></div>
+    <div class="stat"><div class="label">项目组</div><div class="value" id="statGroups">-</div></div>
+  </div>
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="搜索项目名称、系统名称、编号或单位…" />
+    <button id="refresh" type="button">刷新</button>
+    <span id="updated" style="color:var(--muted);font-size:12px"></span>
+  </div>
+  <div id="projects"></div>
+  <footer>
+    本页面由 <code>picture-ocr-nas</code> 直接提供，仅监听内网端口 8093，不经过公网映射。数据修改请通过主应用的“证据采集平台”操作。
+  </footer>
+</div>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let library = null;
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtBytes = (n) => {
+    if (!Number.isFinite(n) || n <= 0) return '0 B';
+    if (n > 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n > 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  };
+  const fmtTime = (value) => {
+    if (!value) return '';
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false });
+  };
+  const imageMeta = (doc) => {
+    const map = new Map();
+    for (const asset of doc.assets || []) {
+      for (const item of asset.items || []) {
+        for (const image of item.images || []) {
+          map.set(image.id, { fileName: image.fileName || image.id, caption: image.caption || '', item: item.label || '', asset: asset.name || '' });
+        }
+      }
+    }
+    return map;
+  };
+  function render() {
+    const query = ($('search').value || '').trim().toLowerCase();
+    const projects = (library && library.projects) || [];
+    const groups = (library && library.groups) || [];
+    const groupMap = new Map(groups.map((g) => [g.id, g]));
+    let totalImages = 0;
+    let totalSize = 0;
+    const cards = [];
+    for (const entry of projects) {
+      const doc = entry.document || {};
+      const meta = doc.meta || {};
+      const group = doc.groupId ? groupMap.get(doc.groupId) : null;
+      const images = entry.images || [];
+      const size = images.reduce((sum, image) => sum + (Number(image.size) || 0), 0);
+      totalImages += images.length;
+      totalSize += size;
+      const title = meta.systemName || meta.projectName || doc.id || '未命名系统';
+      const searchText = [title, meta.projectName, meta.projectCode, meta.unitName, meta.systemName, group && group.projectName, ...images.map((i) => i.imageId)].join(' ').toLowerCase();
+      if (query && !searchText.includes(query)) continue;
+      const refs = imageMeta(doc);
+      const imageHtml = images.length ? images.map((image) => {
+        const ref = refs.get(image.imageId) || {};
+        const url = `/api/nas/projects/${encodeURIComponent(doc.id)}/images/${encodeURIComponent(image.imageId)}`;
+        return `<div class="image-card">
+          <a class="thumb" href="${url}" target="_blank" rel="noopener"><img loading="lazy" src="${url}" alt="${esc(ref.fileName || image.imageId)}" /></a>
+          <div class="image-info">
+            <div>${esc(ref.fileName || image.imageId)}</div>
+            <div>${esc(image.mimeType || '')} · ${fmtBytes(Number(image.size) || 0)}</div>
+            ${ref.asset || ref.item ? `<div>${esc([ref.asset, ref.item].filter(Boolean).join(' / '))}</div>` : ''}
+            ${ref.caption ? `<div>备注：${esc(ref.caption)}</div>` : ''}
+            <a href="${url}" download="${esc(ref.fileName || image.imageId)}">下载原图</a>
+          </div>
+        </div>`;
+      }).join('') : '<div class="empty" style="grid-column:1/-1;padding:18px">该项目暂无截图文件</div>';
+      cards.push(`<section class="project">
+        <div class="project-head">
+          <div>
+            <div class="project-title">${esc(title)}</div>
+            <div class="project-meta">
+              ${group ? `项目：${esc(group.projectName || '')} · 编号：${esc(group.projectCode || '')}${group.unitName ? ' · 单位：' + esc(group.unitName) : ''}` : `项目：${esc(meta.projectName || '')} · 编号：${esc(meta.projectCode || '')}${meta.unitName ? ' · 单位：' + esc(meta.unitName) : ''}`}
+              <br />系统：${esc(meta.systemName || '')} · 日期：${esc(meta.reportDate || '')} · 更新：${esc(fmtTime(doc.updatedAt))}${doc.archive ? ' · 已归档' : ''}
+              <br /><a href="/api/nas/projects/${encodeURIComponent(doc.id)}" target="_blank" rel="noopener">查看 project.json</a>
+            </div>
+          </div>
+          <div class="project-summary">
+            ${images.length} 张截图 · ${fmtBytes(size)}<br />
+            项目 ID：${esc(doc.id)}
+          </div>
+        </div>
+        <div class="images">${imageHtml}</div>
+      </section>`);
+    }
+    $('statProjects').textContent = String(projects.length);
+    $('statImages').textContent = String(totalImages);
+    $('statSize').textContent = fmtBytes(totalSize);
+    $('statGroups').textContent = String(groups.length);
+    $('projects').innerHTML = cards.length ? cards.join('') : '<div class="empty">暂无项目数据</div>';
+    $('updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  }
+  async function load() {
+    $('error').hidden = true;
+    $('refresh').disabled = true;
+    try {
+      const response = await fetch('/api/nas/library', { cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      library = await response.json();
+      render();
+    } catch (error) {
+      $('error').hidden = false;
+      $('error').textContent = '读取飞牛存储失败：' + (error && error.message ? error.message : error);
+    } finally {
+      $('refresh').disabled = false;
+    }
+  }
+  $('refresh').addEventListener('click', load);
+  $('search').addEventListener('input', render);
+  load();
+})();
+</script>
+</body>
+</html>

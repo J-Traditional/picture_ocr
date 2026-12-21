@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useToast } from './Toast';
 import { BackupSettingsSection } from './BackupSettingsSection';
+import { NasSyncPanel } from './NasSyncPanel';
 import { allowBackupExit, backupNeedsExitReminder, getBackupState, resumeBackupScheduling, waitForBackupIdle } from '../utils/backupService';
 import { waitForPendingWrites } from '../utils/pendingWrites';
 import { useConfirmDialog } from './ConfirmDialog';
@@ -479,6 +480,8 @@ const StorageSettingsDialog: React.FC<StorageSettingsDialogProps> = ({ onClose, 
               </div>
             </div>
           )}
+
+          <NasSyncPanel />
 
           <BackupSettingsSection onRestoreBusyChange={setRestoreBusy} />
 

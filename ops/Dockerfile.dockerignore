@@ -1,0 +1,15 @@
+# 仅发送前端构建输入，不发送部署密码、NAS 数据和本机工作区。
+**
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!tsconfig.json
+!tailwind.config.js
+!postcss.config.js
+!src/**
+!public/**
+!electron/icon.ico
+!scripts/generate-pwa-icons.mjs
+!scripts/generate-service-worker.mjs
+!ops/nginx.conf

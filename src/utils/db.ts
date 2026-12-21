@@ -53,12 +53,12 @@ const DB_OPEN_TIMEOUT_MS = 60000;
 // 「还在写」误判成「保存失败」，而 withTimeout 只是 reject，底层事务并不会取消，因此写路径放宽。
 const DB_DOC_TIMEOUT_MS = 120000;
 
-type NasNotifyAction = 'project' | 'project-delete' | 'group' | 'group-delete' | 'preset' | 'image-delete';
-/** 通知 NAS 镜像模块（动态导入，避免与 nasSync 循环依赖；失败不影响本地保存）。 */
-function notifyNas(action: NasNotifyAction, id: string, extra = ''): void {
+type NasNotifyAction = 'project' | 'project-delete' | 'group' | 'group-delete' | 'preset';
+/** 通知自托管镜像模块（动态导入，避免与 nasSync 循环依赖；失败不影响本地保存）。 */
+function notifyNas(action: NasNotifyAction, id: string): void {
   if (typeof window === 'undefined') return;
   void import('./nasSync')
-    .then((mod) => mod.notifyLocalChange(action, id, extra))
+    .then((mod) => mod.notifyLocalChange(action, id))
     .catch(() => undefined);
 }
 
@@ -167,6 +167,20 @@ function openDB(signal?: AbortSignal, confirmedRecovery = false): Promise<IDBDat
     };
     request.onerror = () => fail(request.error);
     request.onblocked = () => fail(new Error('数据库升级被占用（onblocked），请关闭其他打开本工具的窗口后重试'));
+  });
+}
+
+// 版本基线与本机库同生命周期；重建或清除 IndexedDB 后不能沿用旧库的覆盖权限。
+export async function mirrorRevision(path: string, revision?: string): Promise<string | undefined> {
+  const db = await openDB();
+  const id = `mirror:v2:${path}`;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SETTINGS_STORE_NAME, revision ? 'readwrite' : 'readonly');
+    const settings = tx.objectStore(SETTINGS_STORE_NAME);
+    const read = revision ? null : settings.get(id);
+    if (revision) settings.put({ id, revision });
+    tx.oncomplete = () => { db.close(); resolve(read?.result?.revision); };
+    tx.onabort = () => { db.close(); reject(tx.error ?? new Error('镜像版本记录失败')); };
   });
 }
 
@@ -585,7 +599,25 @@ export async function listBackupProjectIds(): Promise<string[]> {
 
 export interface BackupRestoreResult { status: 'restored' | 'skipped'; message: string }
 /** 仅由已校验预览后的确认操作调用；同一系统、图片及摘要要么全部提交，要么全部回滚。 */
+function sameBackupGroup(a: unknown, b: ProjectGroup): boolean {
+  // 自托管服务会按键排序，字段顺序不应改变归属判断；数组顺序和额外字段仍参与比较。
+  const encode = (value: unknown) => JSON.stringify(value, (_, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+  return encode(a) === encode(b);
+}
+
 export async function restoreBackup(opened: OpenedBackup, options: { restoreDefaultPreset: boolean }): Promise<BackupRestoreResult> {
+  return restoreSnapshot(opened, options);
+}
+
+type RestoreContent = { manifest: { kind: 'project'; project: Omit<ProjectBackupSnapshot, 'images'> } | { kind: 'library'; metadata: LibraryBackupSnapshot }; images: StoredImage[] };
+
+export function restoreMirrorSnapshot({ images, ...project }: ProjectBackupSnapshot): Promise<BackupRestoreResult> {
+  return restoreSnapshot({ manifest: { kind: 'project', project }, images }, { restoreDefaultPreset: false, fromMirror: true });
+}
+
+async function restoreSnapshot(opened: RestoreContent, options: { restoreDefaultPreset: boolean; fromMirror?: boolean }): Promise<BackupRestoreResult> {
   const manifest = opened.manifest;
   const project = manifest.kind === 'project' ? manifest.project : null;
   if (project) {
@@ -617,13 +649,13 @@ export async function restoreBackup(opened: OpenedBackup, options: { restoreDefa
     const apply = () => {
       try {
         if (docRequest && docRequest.result !== undefined) { result = { status: 'skipped', message: '同 ID 系统已存在，未覆盖；如需补图请使用原数据包合并导入。' }; return; }
-        if (project && groupRequests.some((request, index) => request.result !== undefined && JSON.stringify(request.result) !== JSON.stringify(groups[index]))) {
+        if (project && groupRequests.some((request, index) => request.result !== undefined && !sameBackupGroup(request.result, groups[index]))) {
           result = { status: 'skipped', message: '已有同 ID 项目组与副本内容冲突，未恢复此系统，请先核对归属。' }; return;
         }
         const conflicts: string[] = [];
         groups.forEach((group, index) => {
           if (groupRequests[index].result === undefined) groupStore.add(group);
-          else if (JSON.stringify(groupRequests[index].result) !== JSON.stringify(group)) conflicts.push(group.projectName);
+          else if (!sameBackupGroup(groupRequests[index].result, group)) conflicts.push(group.projectName);
         });
         const preset = project ? project.defaultPreset : manifest.kind === 'library' ? manifest.metadata.defaultPreset : null;
         if (options.restoreDefaultPreset && preset && presetRequest.result === undefined) settings.add(preset);
@@ -640,9 +672,11 @@ export async function restoreBackup(opened: OpenedBackup, options: { restoreDefa
     for (const request of reads) request.onsuccess = () => { if (--remaining === 0) apply(); };
     tx.oncomplete = () => {
       clearTimeout(timer); db.close();
-      if (project) notifyNas('project', project.document.id);
-      groups.forEach(group => notifyNas('group', group.id));
-      if (options.restoreDefaultPreset) notifyNas('preset', 'default');
+      if (!options.fromMirror && result.status === 'restored') {
+        if (project) notifyNas('project', project.document.id);
+        groups.forEach(group => notifyNas('group', group.id));
+        if (options.restoreDefaultPreset) notifyNas('preset', 'default');
+      }
       void inspectStorageHistory(true).then(warning => {
         if (warning) {
           recordError({ type: 'manual', message: warning, context: 'db:restoreBackup:history' });
@@ -1212,41 +1246,6 @@ export async function resolveImageData(projectId: string, image: ImageData): Pro
   }), 'resolveImageData');
 }
 
-/** 只读某项目 images store 中已有的图片 ID（不读 Base64 字节），供 NAS 镜像对比差异。 */
-export async function listProjectImageIds(projectId: string): Promise<string[]> {
-  const db = await openDB();
-  return withTimeout(new Promise<string[]>((resolve, reject) => {
-    const tx = db.transaction(IMAGES_STORE_NAME, 'readonly');
-    const request = tx.objectStore(IMAGES_STORE_NAME).index(IMAGES_PROJECT_INDEX).getAllKeys(projectId);
-    request.onsuccess = () => {
-      db.close();
-      const prefix = `${projectId}:`;
-      resolve(((request.result as IDBValidKey[]) ?? []).map(String)
-        .filter((key) => key.startsWith(prefix))
-        .map((key) => key.slice(prefix.length)));
-    };
-    request.onerror = () => { db.close(); reject(request.error); };
-  }), 'listProjectImageIds');
-}
-
-/** 取单张图片记录（含 Base64 字节），供 NAS 镜像逐张上传，避免整项目一次性读入内存。 */
-export async function getStoredImageRecord(projectId: string, imageId: string): Promise<StoredImage | null> {
-  const db = await openDB();
-  return withTimeout(new Promise<StoredImage | null>((resolve, reject) => {
-    const tx = db.transaction(IMAGES_STORE_NAME, 'readonly');
-    const request = tx.objectStore(IMAGES_STORE_NAME).get(imageRecordKey(projectId, imageId));
-    request.onsuccess = () => {
-      db.close();
-      const stored = request.result as StoredImage | undefined;
-      if (!stored) { resolve(null); return; }
-      if (stored.key !== imageRecordKey(projectId, imageId) || stored.projectId !== projectId || stored.imageId !== imageId
-        || typeof stored.data !== 'string' || !stored.data) { resolve(null); return; }
-      resolve(stored);
-    };
-    request.onerror = () => { db.close(); reject(request.error); };
-  }), 'getStoredImageRecord');
-}
-
 /** 一次性取出某项目的全部图片字节（报告导出、数据包导出用），避免逐张开事务。 */
 export async function resolveImagesForProject(projectId: string): Promise<Map<string, string>> {
   const db = await openDB();
@@ -1372,7 +1371,6 @@ export async function removeImageFromProject(
     docRequest.onerror = () => { failure = docRequest.error ?? new Error('读取项目失败'); };
     tx.oncomplete = () => {
       db.close();
-      notifyNas('image-delete', projectId, imageId);
       notifyNas('project', projectId);
       resolve();
     };

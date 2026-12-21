@@ -1,57 +1,54 @@
 #!/usr/bin/env python3
-"""Lightweight NAS storage backend for picture_ocr (Plan A mirror).
-
-Stores project metadata JSON and image files under DATA_DIR:
-  projects/<projectId>/project.json
-  projects/<projectId>/images/<imageId>.<ext>
-  groups/<groupId>.json
-  presets/default.json
-"""
+"""Web NAS 镜像：先写不可变原图，再按版本原子发布引用清单。每个数据目录只运行一个服务进程。"""
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
-import shutil
-import sys
 import tempfile
 import threading
-import time
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-DATA_DIR = Path(os.environ.get("NAS_DATA_DIR", "/data"))
-HOST = os.environ.get("NAS_HOST", "0.0.0.0")
+DATA_DIR = Path(os.environ.get("NAS_DATA_DIR", Path(__file__).with_name("data")))
+HOST = os.environ.get("NAS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("NAS_PORT", "8787"))
 MAX_IMAGE_BYTES = int(os.environ.get("NAS_MAX_IMAGE_BYTES", str(30 * 1024 * 1024)))
 MAX_JSON_BYTES = int(os.environ.get("NAS_MAX_JSON_BYTES", str(4 * 1024 * 1024)))
-ADMIN_HTML_PATH = Path(os.environ.get("NAS_ADMIN_HTML", "/app/nas_admin.html"))
+ADMIN_HTML_PATH = Path(os.environ.get("NAS_ADMIN_HTML", Path(__file__).with_name("nas_admin.html")))
 
-SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
 MIME_EXT = {
-    "image/jpeg": ".jpg",
-    "image/jpg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-    "image/gif": ".gif",
-    "image/bmp": ".bmp",
+    "image/jpeg": ".jpg", "image/jpg": ".jpeg", "image/png": ".png",
+    "image/webp": ".webp", "image/gif": ".gif", "image/bmp": ".bmp",
 }
-EXT_MIME = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-    ".bmp": "image/bmp",
-}
-LOCK = threading.RLock()
+LOCK = threading.Lock()
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def require(condition: object, message: str) -> None:
+    if not condition:
+        raise ApiError(400, message)
 
 
 def safe_id(value: str) -> str:
-    value = unquote(value or "")
-    if not SAFE_ID.match(value) or value in (".", ".."):
-        raise ValueError("invalid id")
+    require(isinstance(value, str) and SAFE_ID.fullmatch(value) and not value.endswith("."), "标识无效")
+    return value
+
+
+def digest(value: str) -> str:
+    require(isinstance(value, str) and DIGEST.fullmatch(value), "图片 SHA-256 无效")
     return value
 
 
@@ -72,103 +69,185 @@ def atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
-def project_dir(project_id: str) -> Path:
-    return DATA_DIR / "projects" / project_id
+def encode(payload: object) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
 
 
-def images_dir(project_id: str) -> Path:
-    return project_dir(project_id) / "images"
+def read_record(path: Path) -> tuple[dict, str]:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        payload, previous = record["payload"], record["previous"]
+        revision = hashlib.sha256(previous.encode() + encode(payload)).hexdigest()
+        if not isinstance(payload, dict) or record["revision"] != revision:
+            raise ValueError
+        return payload, revision
+    except (KeyError, AttributeError, TypeError, ValueError, RecursionError) as exc:
+        raise ApiError(409, "NAS 记录为旧格式或已损坏，请保留原目录并检查备份") from exc
 
 
-def group_file(group_id: str) -> Path:
-    return DATA_DIR / "groups" / f"{group_id}.json"
+def publish(path: Path, payload: dict, expected: str | None) -> str:
+    # 调用方持锁。重试已完成的同一写入不产生新版本；回到旧内容仍须产生新版本。
+    current = None
+    raw = encode(payload)
+    if path.exists():
+        old, current = read_record(path)
+        if encode(old) == raw:
+            return current
+    if current != expected:
+        raise ApiError(412, "NAS 版本冲突，未覆盖远端数据")
+    previous = current or ""
+    revision = hashlib.sha256(previous.encode() + raw).hexdigest()
+    atomic_write(path, encode({"previous": previous, "revision": revision, "payload": payload}))
+    return revision
 
 
-def preset_file() -> Path:
-    return DATA_DIR / "presets" / "default.json"
+def image_dir(project_id: str, image_id: str) -> Path:
+    return DATA_DIR / "projects" / project_id / "images" / image_id
 
 
-def list_images(project_id: str) -> list[dict]:
-    directory = images_dir(project_id)
-    if not directory.is_dir():
-        return []
-    result = []
-    for entry in sorted(directory.iterdir()):
-        if not entry.is_file() or entry.name.startswith("."):
+def image_format(data: bytes, mime: str) -> bool:
+    if mime == "image/webp":
+        return data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    signatures: dict[str, bytes | tuple[bytes, ...]] = {
+        "image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff", "image/jpg": b"\xff\xd8\xff",
+        "image/gif": (b"GIF87a", b"GIF89a"), "image/bmp": b"BM",
+    }
+    return data.startswith(signatures[mime])
+
+
+def read_image(directory: Path, sha: str) -> tuple[bytes, str]:
+    for mime, ext in MIME_EXT.items():
+        path = directory / (sha + ext)
+        if not path.is_file():
             continue
-        stem, ext = os.path.splitext(entry.name)
-        if ext.lower() not in EXT_MIME:
-            continue
+        if path.stat().st_size > MAX_IMAGE_BYTES:
+            raise ApiError(409, "NAS 图片超过大小限制")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha or not image_format(data, mime):
+            raise ApiError(409, "NAS 图片内容损坏或格式不符")
+        return data, mime
+    raise ApiError(404, "NAS 缺少指定版本的图片")
+
+
+def store_image(directory: Path, sha: str, data: bytes, mime: str) -> None:
+    require(hashlib.sha256(data).hexdigest() == sha and image_format(data, mime), "图片摘要或格式不匹配")
+    with LOCK:
         try:
-            size = entry.stat().st_size
-        except OSError:
-            continue
-        result.append({
-            "imageId": stem,
-            "mimeType": EXT_MIME[ext.lower()],
-            "size": size,
-        })
-    return result
+            _, stored_mime = read_image(directory, sha)
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+            atomic_write(directory / (sha + MIME_EXT[mime]), data)
+        else:
+            require(stored_mime == mime, "同一图片版本的类型不匹配")
 
 
-def find_image_file(project_id: str, image_id: str) -> Path | None:
-    directory = images_dir(project_id)
-    if not directory.is_dir():
-        return None
-    for ext in EXT_MIME:
-        candidate = directory / f"{image_id}{ext}"
-        if candidate.is_file():
-            return candidate
-    return None
+def records(value: object, key: str = "id") -> Iterator[dict]:
+    if not isinstance(value, list):
+        raise ApiError(400, "记录列表无效")
+    seen = set()
+    for item in value:
+        require(isinstance(item, dict) and isinstance(item.get(key), str) and item[key].strip()
+                and item[key] not in seen, "记录标识缺失或重复")
+        seen.add(item[key])
+        yield item
 
 
-
-def validate_project_document(payload: object, project_id: str) -> None:
-    if not isinstance(payload, dict) or payload.get("id") != project_id:
-        raise ValueError("project id mismatch")
-    meta = payload.get("meta")
-    if not isinstance(meta, dict) or not all(isinstance(meta.get(k), str) for k in ("projectCode", "projectName", "unitName", "systemName", "reportDate")):
-        raise ValueError("invalid project document: meta")
-    for key in ("createdAt", "updatedAt"):
-        value = payload.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"invalid project document: {key}")
-    if not isinstance(payload.get("categories"), list) or not isinstance(payload.get("assets"), list):
-        raise ValueError("invalid project document: categories/assets")
-    group_id = payload.get("groupId")
-    if group_id is not None and (not isinstance(group_id, str) or not group_id):
-        raise ValueError("invalid project document: groupId")
-    archive = payload.get("archive")
-    if archive is not None and not isinstance(archive, dict):
-        raise ValueError("invalid project document: archive")
+def validate_profile(profile: object) -> None:
+    require(isinstance(profile, dict) and isinstance(profile.get("unitFieldRequired"), bool)
+            and all(isinstance(profile.get(k), str) and profile[k].strip()
+                    for k in ("reportTitle", "exportFilePrefix", "unitFieldLabel")), "项目配置无效")
 
 
-def validate_group_document(payload: object, group_id: str) -> None:
-    if not isinstance(payload, dict) or payload.get("id") != group_id:
-        raise ValueError("group id mismatch")
-    if not all(isinstance(payload.get(k), str) for k in ("projectCode", "projectName", "unitName", "reportDate")):
-        raise ValueError("invalid group document")
-    for key in ("createdAt", "updatedAt"):
-        value = payload.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"invalid group document: {key}")
+def validate_categories(record: dict) -> set[str]:
+    ids = set()
+    templates = set()
+    for order, category in enumerate(records(record.get("categories")), 1):
+        require(category.get("type") in ("checklist", "freestyle") and category.get("order") == order
+                and isinstance(category.get("name"), str) and category["name"].strip(), "分类配置无效")
+        ids.add(category["id"])
+        for item in records(category.get("defaultItems")):
+            require(item["id"] not in templates and isinstance(item.get("label"), str) and item["label"].strip()
+                    and isinstance(item.get("required"), bool), "检查项模板无效")
+            templates.add(item["id"])
+    return ids
 
 
-def validate_preset_document(payload: object) -> None:
-    if not isinstance(payload, dict) or payload.get("version") != 1 or not isinstance(payload.get("name"), str) or not payload.get("name", "").strip():
-        raise ValueError("invalid preset document")
-    if not isinstance(payload.get("categories"), list) or not isinstance(payload.get("profile"), dict):
-        raise ValueError("invalid preset document")
+def validate_meta(meta: dict, record: dict) -> None:
+    fields = ("projectCode", "projectName", "unitName", "reportDate")
+    require(isinstance(meta, dict) and all(isinstance(meta.get(k), str) for k in fields)
+            and all(type(record.get(k)) in (int, float) for k in ("createdAt", "updatedAt")), "项目元数据无效")
+    if "profile" in record:
+        validate_profile(record["profile"])
 
-def write_json(path: Path, payload: object) -> None:
-    raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-    atomic_write(path, raw)
+
+def validate_project(payload: dict, project_id: str) -> None:
+    doc = payload.get("document")
+    if set(payload) != {"document", "images"} or not isinstance(doc, dict) or doc.get("id") != project_id:
+        raise ApiError(400, "系统标识或清单结构不匹配")
+    meta = doc.get("meta")
+    validate_meta(meta, doc)
+    require(isinstance(meta.get("systemName"), str) and doc.get("archive") is None, "系统无效或已归档")
+    if doc.get("groupId") is not None:
+        safe_id(doc["groupId"])
+    categories = validate_categories(doc)
+    refs = set()
+    for asset in records(doc.get("assets")):
+        require(isinstance(asset.get("name"), str) and isinstance(asset.get("categoryId"), str)
+                and asset["categoryId"] in categories, "资产或所属分类无效")
+        for item in records(asset.get("items")):
+            require(isinstance(item.get("label"), str) and isinstance(item.get("required"), bool)
+                    and "fromTemplateId" in item and isinstance(item["fromTemplateId"], (str, type(None))), "检查项无效")
+            for ref in records(item.get("images")):
+                key = safe_id(ref["id"])
+                require(key not in refs and "data" not in ref and all(isinstance(ref.get(k), str)
+                        for k in ("fileName", "caption", "uploadedAt")), "图片引用重复、无效或包含内联数据")
+                refs.add(key)
+    for entry in records(payload.get("images"), "imageId"):
+        key = safe_id(entry["imageId"])
+        require(key in refs and set(entry) == {"imageId", "size", "mimeType", "sha256"}, "图片清单与引用不匹配")
+        refs.remove(key)
+        data, mime = read_image(image_dir(project_id, key), digest(entry["sha256"]))
+        require(type(entry["size"]) is int and len(data) == entry["size"] and mime == entry["mimeType"],
+                "图片大小或类型不匹配")
+    require(not refs, "清单缺少系统引用的图片")
+
+
+def published_projects() -> Iterator[dict]:
+    for path in sorted((DATA_DIR / "projects").glob("*/project.json")):
+        project, revision = read_record(path)
+        if project.get("document", {}).get("id") != path.parent.name:
+            raise ApiError(409, "NAS 系统目录与记录不匹配")
+        yield {**project, "revision": revision}
+
+
+def health() -> dict:
+    projects = images = 0
+    for project in published_projects():
+        projects += 1
+        images += len(project["images"])
+    return {"ok": True, "protocol": 2, "projectCount": projects, "imageCount": images}
+
+
+def library() -> dict:
+    groups, revisions = [], {}
+    for path in sorted((DATA_DIR / "groups").glob("*.json")):
+        group, revision = read_record(path)
+        if group.get("id") != path.stem:
+            raise ApiError(409, "NAS 项目组标识不匹配")
+        groups.append(group)
+        revisions[path.stem] = revision
+    path = DATA_DIR / "presets/default.json"
+    preset, preset_revision = read_record(path) if path.exists() else (None, None)
+    return {"ok": True, "projects": list(published_projects()), "groups": groups, "groupRevisions": revisions,
+            "defaultPreset": preset, "defaultPresetRevision": preset_revision}
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "PictureOcrNas"
     sys_version = ""
+    timeout = 60
 
     def log_message(self, fmt: str, *args: object) -> None:
         return
@@ -187,267 +266,150 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, payload: object) -> None:
-        self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        self._send(status, encode(payload))
 
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"ok": False, "error": message})
 
     def _read_body(self, limit: int) -> bytes:
-        length = int(self.headers.get("Content-Length") or "0")
-        if length < 0 or length > limit:
-            raise ValueError("payload too large")
-        if length == 0:
-            return b""
-        return self.rfile.read(length)
+        require(not self.headers.get("Transfer-Encoding") and len(self.headers.get_all("Content-Length", [])) == 1,
+                "请求必须指定内容长度")
+        length = int(self.headers["Content-Length"])
+        if length > limit:
+            raise ApiError(413, "请求超过大小限制")
+        require(length > 0, "请求内容为空")
+        body = self.rfile.read(length)
+        require(len(body) == length, "请求内容不完整")
+        return body
 
-    def _read_json(self) -> object:
-        raw = self._read_body(MAX_JSON_BYTES)
+    def _authorize(self, admin: bool) -> bool:
+        writer = os.environ.get("NAS_WRITE_PASSWORD", "")
+        reader = os.environ.get("NAS_READ_PASSWORD", "")
+        if not writer.strip() or not reader.strip() or writer == reader:
+            raise ApiError(503, "NAS 读写密码和只读密码必须分别配置且不能相同")
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         try:
-            return json.loads(raw.decode("utf-8")) if raw else {}
-        except Exception as exc:
-            raise ValueError(f"invalid json: {exc}") from exc
+            value = base64.b64decode(token, validate=True) if scheme.lower() == "basic" else b""
+        except ValueError:
+            value = b""
+        is_writer = hmac.compare_digest(value, f"writer:{writer}".encode())
+        is_reader = hmac.compare_digest(value, f"reader:{reader}".encode())
+        if not (is_writer or is_reader):
+            self._send(401, encode({"ok": False, "error": "NAS 账号或密码错误"}), extra={
+                "WWW-Authenticate": 'Basic realm="NAS", charset="UTF-8"',
+            })
+            return False
+        if (admin and not is_reader) or (self.command == "PUT" and not is_writer):
+            raise ApiError(403, "当前账号无权执行此操作")
+        if self.command not in ("GET", "HEAD", "PUT"):
+            raise ApiError(405, "不支持此操作")
+        return True
 
-    def _segments(self) -> list[str]:
-        path = urlsplit(self.path).path
-        prefix = "/api/nas/"
-        if not path.startswith(prefix):
-            raise KeyError("not found")
-        parts = [unquote(p) for p in path[len(prefix):].split("/") if p != ""]
-        return parts
+    def _expected_revision(self) -> str | None:
+        create = self.headers.get_all("If-None-Match", [])
+        match = self.headers.get_all("If-Match", [])
+        if create == ["*"] and not match:
+            return None
+        if not create and len(match) == 1 and re.fullmatch(r'"[0-9a-f]{64}"', match[0]):
+            return match[0][1:-1]
+        raise ApiError(412, "需要有效的 NAS 版本条件，请使用新版客户端")
 
-    def _handle(self, method: str) -> None:
-        raw_path = urlsplit(self.path).path
-        if method in ("GET", "HEAD") and raw_path in ("/", "/admin", "/admin/"):
-            if raw_path == "/":
-                self._send(302, b"", "text/plain; charset=utf-8", {"Location": "/admin/"})
-                return
-            try:
-                data = ADMIN_HTML_PATH.read_bytes()
-            except OSError:
-                self._error(404, "admin page not found")
-                return
-            self._send(200, data, "text/html; charset=utf-8", {"X-Frame-Options": "DENY"})
+    def _record(self, kind: str, key: str, path: Path, listing: bool = False) -> None:
+        if self.command != "PUT":
+            with LOCK:
+                if not path.is_file():
+                    raise ApiError(404, "NAS 记录不存在")
+                payload, revision = read_record(path)
+            if kind == "projects":
+                payload = {"ok": True, "images": payload["images"]} if listing else payload["document"]
+            self._send(200, encode(payload), extra={"ETag": f'"{revision}"'})
             return
-        try:
-            parts = self._segments()
-        except KeyError:
-            self._error(404, "not found")
+        expected = self._expected_revision()
+        payload = json.loads(self._read_body(MAX_JSON_BYTES).decode())
+        require(isinstance(payload, dict), "请求必须是 JSON 对象")
+        with LOCK:
+            if kind == "projects":
+                validate_project(payload, key)
+            elif kind == "groups":
+                require(payload.get("id") == key, "项目组标识不匹配")
+                validate_meta(payload, payload)
+            else:
+                require(type(payload.get("version")) is int and payload["version"] == 1
+                        and isinstance(payload.get("name"), str) and payload["name"].strip(), "默认预设无效")
+                validate_profile(payload.get("profile"))
+                validate_categories(payload)
+            revision = publish(path, payload, expected)
+        self._json(200, {"ok": True, "revision": revision})
+
+    def _image(self, directory: Path, query: str) -> None:
+        values = parse_qs(query, keep_blank_values=True).get("sha256", [])
+        require(len(values) == 1, "必须指定唯一的图片 SHA-256")
+        sha = digest(values[0])
+        if self.command == "PUT":
+            mime = self.headers.get_content_type()
+            if mime not in MIME_EXT:
+                raise ApiError(415, "不支持的图片类型")
+            data = self._read_body(MAX_IMAGE_BYTES)
+            store_image(directory, sha, data, mime)
+            self._json(200, {"ok": True, "imageId": directory.name, "size": len(data), "mimeType": mime, "sha256": sha})
+        else:
+            data, mime = read_image(directory, sha)
+            self._send(200, data, mime)
+
+    def _route(self) -> None:
+        url = urlsplit(self.path)
+        admin = url.path in ("/", "/admin", "/admin/")
+        if not self._authorize(admin):
             return
-        try:
-            if parts == ["health"] and method in ("GET", "HEAD"):
-                with LOCK:
-                    project_count = sum(1 for p in (DATA_DIR / "projects").glob("*/project.json")) if (DATA_DIR / "projects").is_dir() else 0
-                    image_count = 0
-                    for p in (DATA_DIR / "projects").glob("*/images/*") if (DATA_DIR / "projects").is_dir() else []:
-                        if p.is_file():
-                            image_count += 1
-                self._json(200, {"ok": True, "projectCount": project_count, "imageCount": image_count})
-                return
-
-            if parts == ["library"] and method in ("GET", "HEAD"):
-                projects = []
-                pdir = DATA_DIR / "projects"
-                if pdir.is_dir():
-                    for entry in sorted(pdir.iterdir()):
-                        if not entry.is_dir() or not SAFE_ID.match(entry.name):
-                            continue
-                        doc_file = entry / "project.json"
-                        if not doc_file.is_file():
-                            continue
-                        try:
-                            document = json.loads(doc_file.read_text(encoding="utf-8"))
-                        except Exception:
-                            continue
-                        projects.append({"document": document, "images": list_images(entry.name)})
-                groups = []
-                gdir = DATA_DIR / "groups"
-                if gdir.is_dir():
-                    for entry in sorted(gdir.glob("*.json")):
-                        try:
-                            groups.append(json.loads(entry.read_text(encoding="utf-8")))
-                        except Exception:
-                            continue
-                preset = None
-                pf = preset_file()
-                if pf.is_file():
-                    try:
-                        preset = json.loads(pf.read_text(encoding="utf-8"))
-                    except Exception:
-                        preset = None
-                self._json(200, {"ok": True, "projects": projects, "groups": groups, "defaultPreset": preset})
-                return
-
-            if len(parts) >= 2 and parts[0] == "projects":
-                project_id = safe_id(parts[1])
-                if len(parts) == 2:
-                    if method == "GET":
-                        doc_file = project_dir(project_id) / "project.json"
-                        if not doc_file.is_file():
-                            self._error(404, "project not found")
-                            return
-                        self._send(200, doc_file.read_bytes())
-                        return
-                    if method == "PUT":
-                        payload = self._read_json()
-                        validate_project_document(payload, project_id)
-                        with LOCK:
-                            write_json(project_dir(project_id) / "project.json", payload)
-                        self._json(200, {"ok": True})
-                        return
-                    if method == "DELETE":
-                        with LOCK:
-                            target = project_dir(project_id)
-                            if target.exists():
-                                shutil.rmtree(target)
-                        self._json(200, {"ok": True})
-                        return
-                    self._error(405, "method not allowed")
-                    return
-
-                if len(parts) == 3 and parts[2] == "images" and method in ("GET", "HEAD"):
-                    with LOCK:
-                        images = list_images(project_id)
-                    self._json(200, {"ok": True, "images": images})
-                    return
-
-                if len(parts) == 4 and parts[2] == "images":
-                    image_id = safe_id(parts[3])
-                    if method == "GET" or method == "HEAD":
-                        with LOCK:
-                            file_path = find_image_file(project_id, image_id)
-                            if not file_path:
-                                self._error(404, "image not found")
-                                return
-                            mime = EXT_MIME.get(file_path.suffix.lower(), "application/octet-stream")
-                            data = file_path.read_bytes()
-                        self._send(200, data, mime)
-                        return
-                    if method == "PUT":
-                        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                        ext = MIME_EXT.get(content_type)
-                        if not ext:
-                            self._error(415, "unsupported image type")
-                            return
-                        data = self._read_body(MAX_IMAGE_BYTES)
-                        if not data:
-                            self._error(400, "empty image")
-                            return
-                        with LOCK:
-                            directory = images_dir(project_id)
-                            directory.mkdir(parents=True, exist_ok=True)
-                            existing = find_image_file(project_id, image_id)
-                            target = directory / f"{image_id}{ext}"
-                            atomic_write(target, data)
-                            if existing and existing != target:
-                                try:
-                                    existing.unlink()
-                                except OSError:
-                                    pass
-                        self._json(200, {"ok": True, "imageId": image_id, "size": len(data), "mimeType": content_type})
-                        return
-                    if method == "DELETE":
-                        with LOCK:
-                            existing = find_image_file(project_id, image_id)
-                            if existing:
-                                try:
-                                    existing.unlink()
-                                except OSError:
-                                    pass
-                        self._json(200, {"ok": True})
-                        return
-                    self._error(405, "method not allowed")
-                    return
-
-            if len(parts) == 2 and parts[0] == "groups":
-                group_id = safe_id(parts[1])
-                path = group_file(group_id)
-                if method == "GET":
-                    if not path.is_file():
-                        self._error(404, "group not found")
-                        return
-                    self._send(200, path.read_bytes())
-                    return
-                if method == "PUT":
-                    payload = self._read_json()
-                    validate_group_document(payload, group_id)
-                    with LOCK:
-                        write_json(path, payload)
-                    self._json(200, {"ok": True})
-                    return
-                if method == "DELETE":
-                    with LOCK:
-                        try:
-                            path.unlink()
-                        except FileNotFoundError:
-                            pass
-                    self._json(200, {"ok": True})
-                    return
-                self._error(405, "method not allowed")
-                return
-
-            if parts == ["presets", "default"]:
-                path = preset_file()
-                if method == "GET":
-                    if not path.is_file():
-                        self._error(404, "preset not found")
-                        return
-                    self._send(200, path.read_bytes())
-                    return
-                if method == "PUT":
-                    payload = self._read_json()
-                    validate_preset_document(payload)
-                    with LOCK:
-                        write_json(path, payload)
-                    self._json(200, {"ok": True})
-                    return
-                if method == "DELETE":
-                    with LOCK:
-                        try:
-                            path.unlink()
-                        except FileNotFoundError:
-                            pass
-                    self._json(200, {"ok": True})
-                    return
-                self._error(405, "method not allowed")
-                return
-
-            self._error(404, "not found")
-        except ValueError as exc:
-            self._error(400, str(exc))
-        except Exception as exc:
-            print(f"[nas-api] error {method} {self.path}: {exc}", file=sys.stderr, flush=True)
-            self._error(500, "internal error")
+        reading = self.command != "PUT"
+        if admin and reading:
+            if url.path == "/":
+                self._send(302, b"", extra={"Location": "/admin/"})
+            else:
+                self._send(200, ADMIN_HTML_PATH.read_bytes(), "text/html; charset=utf-8", {"X-Frame-Options": "DENY"})
+            return
+        if not url.path.startswith("/api/nas/"):
+            raise ApiError(404, "接口不存在")
+        parts = [unquote(p) for p in url.path.removeprefix("/api/nas/").split("/")]
+        if reading and parts in (["health"], ["library"]):
+            with LOCK:
+                result = health() if parts == ["health"] else library()
+            self._json(200, result)
+        elif len(parts) >= 2 and parts[0] == "projects":
+            key = safe_id(parts[1])
+            if len(parts) == 4 and parts[2] == "images":
+                self._image(image_dir(key, safe_id(parts[3])), url.query)
+            elif len(parts) == 2 or (reading and parts[2:] == ["images"]):
+                self._record("projects", key, DATA_DIR / "projects" / key / "project.json", len(parts) == 3)
+            else:
+                raise ApiError(404, "接口不存在")
+        elif len(parts) == 2 and parts[0] == "groups":
+            key = safe_id(parts[1])
+            self._record("groups", key, DATA_DIR / "groups" / f"{key}.json")
+        elif parts == ["presets", "default"]:
+            self._record("presets", "default", DATA_DIR / "presets/default.json")
+        else:
+            raise ApiError(404, "接口不存在")
 
     def do_GET(self) -> None:
-        self._handle("GET")
+        try:
+            self._route()
+        except ApiError as exc:
+            self._error(exc.status, str(exc))
+        except (ValueError, RecursionError):
+            self._error(400, "请求格式无效")
+        except OSError:
+            self._error(500, "NAS 文件读写失败")
 
-    def do_HEAD(self) -> None:
-        self._handle("HEAD")
-
-    def do_PUT(self) -> None:
-        self._handle("PUT")
-
-    def do_DELETE(self) -> None:
-        self._handle("DELETE")
+    do_HEAD = do_PUT = do_DELETE = do_GET
 
 
 def main() -> None:
-    for d in (DATA_DIR / "projects", DATA_DIR / "groups", DATA_DIR / "presets"):
-        d.mkdir(parents=True, exist_ok=True)
-    # Human-readable note for browsing the NAS folder.
-    note = DATA_DIR / "README.txt"
-    if not note.exists():
-        note.write_text(
-            "证据采集平台（picture_ocr）飞牛存储目录\n\n"
-            "projects/<项目ID>/project.json  项目与检查项元数据\n"
-            "projects/<项目ID>/images/       截图原文件\n"
-            "groups/                         项目组\n"
-            "presets/                        默认预设\n",
-            encoding="utf-8",
-        )
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"[nas-api] listening on {HOST}:{PORT}, data={DATA_DIR}", flush=True)
-    server.serve_forever()
+    for name in ("projects", "groups", "presets"):
+        (DATA_DIR / name).mkdir(parents=True, exist_ok=True)
+    with ThreadingHTTPServer((HOST, PORT), Handler) as server:
+        print(f"[nas-api] listening on {HOST}:{server.server_port}", flush=True)
+        server.serve_forever()
 
 
 if __name__ == "__main__":

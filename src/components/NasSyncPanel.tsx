@@ -1,163 +1,252 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useToast } from './Toast';
 import {
-  disableNas,
-  enableNas,
+  getNasAuthStatus,
   getNasHealth,
   getNasSyncState,
+  loginNas,
+  logoutNas,
   restoreMissingFromNas,
   subscribeNasState,
   syncAllToNas,
+  type NasAuthStatus,
   type NasHealth,
+  type NasSyncState,
 } from '../utils/nasSync';
-import { hasPendingWrites } from '../utils/pendingWrites';
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, FIELD_CONTROL, FIELD_ERROR, FIELD_LABEL } from './dialogStyles';
+import { BUTTON_SECONDARY } from './dialogStyles';
 
-interface NasSyncPanelProps {
-  disabled: boolean;
-  onBusyChange: (busy: boolean) => void;
+function formatTime(timestamp: number | null): string {
+  if (!timestamp) return '尚未同步';
+  try {
+    return new Date(timestamp).toLocaleString('zh-CN', { hour12: false });
+  } catch {
+    return new Date(timestamp).toLocaleString();
+  }
 }
 
-export const NasSyncPanel: React.FC<NasSyncPanelProps> = ({ disabled, onBusyChange }) => {
+const INPUT_CLASS = 'w-full rounded-lg border border-[#dcd7cd] bg-white px-3 py-2 text-sm text-[#1f1d1a] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/15';
+
+interface NasSyncPanelProps {
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+}
+
+export const NasSyncPanel: React.FC<NasSyncPanelProps> = ({ disabled = false, onBusyChange }) => {
   const showToast = useToast();
-  const { enabled, syncing, lastSyncAt, lastError } = useSyncExternalStore(subscribeNasState, getNasSyncState, getNasSyncState);
-  const passwordInput = useRef<HTMLInputElement>(null);
-  const [authFailed, setAuthFailed] = useState(false);
-  const [health, setHealth] = useState<NasHealth | 'failed' | null>(null);
-  const [busy, setBusy] = useState<'enable' | 'sync' | 'restore' | null>(null);
-  const [restored, setRestored] = useState(0);
+  const [auth, setAuth] = useState<NasAuthStatus | null>(null);
+  const [authError, setAuthError] = useState('');
+  const [code, setCode] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+  const [health, setHealth] = useState<NasHealth | null>(null);
+  const [healthError, setHealthError] = useState('');
+  const [syncState, setSyncState] = useState<NasSyncState>(() => getNasSyncState());
+  const [busy, setBusy] = useState<'sync' | 'restore' | null>(null);
 
-  useEffect(() => {
-    if (!enabled) {
-      setHealth(null);
-      return;
-    }
-    if (syncing || busy) return;
-    let active = true;
-    void getNasHealth().then(
-      result => { if (active) setHealth(result); },
-      () => { if (active) setHealth('failed'); },
-    );
-    return () => { active = false; };
-  }, [enabled, syncing, busy]);
-
-  const handleEnable = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const input = passwordInput.current;
-    if (disabled || busy || enabled || !input?.value) return;
-    const password = input.value;
-    input.value = '';
-    setBusy('enable');
-    onBusyChange(true);
-    setAuthFailed(false);
+  const refreshHealth = async () => {
     try {
-      await enableNas(password);
-    } catch {
-      setAuthFailed(true);
-      input.focus();
-    } finally {
-      onBusyChange(false);
-      setBusy(null);
+      setHealth(await getNasHealth());
+      setHealthError('');
+    } catch (error) {
+      setHealth(null);
+      setHealthError(error instanceof Error ? error.message : String(error));
     }
   };
 
+  const refreshAuth = async () => {
+    try {
+      const status = await getNasAuthStatus();
+      setAuth(status);
+      setAuthError('');
+      if (status.authenticated) {
+        await refreshHealth();
+      } else {
+        setHealth(null);
+        setHealthError('');
+      }
+      return status;
+    } catch (error) {
+      setAuth(null);
+      setAuthError(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    void refreshAuth();
+    return subscribeNasState(setSyncState);
+  }, []);
+
+  useEffect(() => {
+    onBusyChange?.(Boolean(busy) || loggingIn);
+  }, [busy, loggingIn, onBusyChange]);
+
+  const handleLogin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (loggingIn || disabled) return;
+    const trimmed = code.trim().replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(trimmed)) {
+      showToast('请输入后台生成的 6 位动态验证码。', 'error');
+      return;
+    }
+    setLoggingIn(true);
+    try {
+      await loginNas(trimmed);
+      setCode('');
+      const status = await refreshAuth();
+      if (status?.authenticated) {
+        showToast('已连接飞牛存储。', 'success');
+      }
+      void refreshHealth();
+    } catch (error) {
+      showToast(`验证失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logoutNas();
+    } catch {
+      // ignore
+    }
+    setCode('');
+    setHealth(null);
+    await refreshAuth();
+    showToast('已退出飞牛存储登录。', 'info');
+  };
+
   const handleSync = async () => {
-    if (disabled || !enabled || busy || syncing) return;
+    if (busy || disabled) return;
     setBusy('sync');
     try {
       const report = await syncAllToNas();
-      if (!getNasSyncState().enabled) return;
+      await refreshHealth();
+      const mergedNote = report.merged > 0 ? `，并合并飞牛新增照片 ${report.merged} 张` : '';
       if (report.failed > 0) {
-        showToast(`已同步 ${report.projects} 个系统，${report.failed} 项失败，请查看同步状态。`, 'error');
+        showToast(`已同步 ${report.projects} 个系统${mergedNote}，${report.failed} 项失败，请查看同步状态。`, 'error');
+      } else if (report.merged > 0) {
+        showToast(`已同步 ${report.projects} 个系统${mergedNote}，页面即将刷新。`, 'success');
+        window.setTimeout(() => window.location.reload(), 900);
       } else {
-        showToast(`已同步到自托管服务：${report.projects} 个系统。`, 'success');
+        showToast(`已同步到飞牛：${report.projects} 个系统。`, 'success');
       }
-    } catch {
-      if (getNasSyncState().enabled) showToast('同步失败，请检查服务连接后重试。', 'error');
+    } catch (error) {
+      showToast(`同步失败：${error instanceof Error ? error.message : String(error)}`, 'error');
     } finally {
       setBusy(null);
     }
   };
 
   const handleRestore = async () => {
-    if (disabled || !enabled || busy || syncing) return;
-    if (hasPendingWrites()) {
-      showToast('请等待本机保存完成后再恢复。', 'info');
-      return;
-    }
+    if (busy || disabled) return;
     setBusy('restore');
-    onBusyChange(true);
     try {
       const report = await restoreMissingFromNas();
-      if (report.restored > 0) setRestored(count => count + report.restored);
+      await refreshHealth();
+      const invalidNote = report.invalid > 0 ? `，跳过 ${report.invalid} 个无效条目` : '';
+      const mergedNote = report.merged > 0 ? `，合并新增照片 ${report.merged} 张` : '';
       if (report.failed > 0) {
-        showToast(`已恢复 ${report.restored} 个系统，${report.failed} 个恢复失败。`, 'error');
-      } else if (report.restored === 0 && getNasSyncState().enabled) {
-        showToast(report.skipped > 0 ? '已跳过本机已有的系统。' : '远端没有可恢复的系统。', 'info');
+        showToast(`恢复完成：${report.restored} 个系统${mergedNote}，${report.failed} 个失败${invalidNote}。`, 'error');
+      } else if (report.restored > 0 || report.merged > 0) {
+        showToast(`已从飞牛恢复 ${report.restored} 个系统${mergedNote}${invalidNote}，页面即将刷新。`, 'success');
+        window.setTimeout(() => window.location.reload(), 900);
+      } else {
+        showToast(report.skipped > 0 ? `本机已有全部飞牛系统，无新增照片${invalidNote}。` : `飞牛上没有可恢复的系统${invalidNote}。`, 'info');
       }
-    } catch {
-      if (getNasSyncState().enabled) showToast('恢复失败，请检查服务连接和镜像完整性。', 'error');
+    } catch (error) {
+      showToast(`恢复失败：${error instanceof Error ? error.message : String(error)}`, 'error');
     } finally {
-      onBusyChange(false);
       setBusy(null);
     }
   };
 
-  const blocked = disabled || busy !== null || syncing;
   return (
-    <section aria-label="自托管镜像" className="mt-5 border-t border-[#ece8e0] pt-5" data-nas-sync-section>
-      <h3 className="text-sm font-medium text-[#3d3a34]">自托管镜像 · {enabled ? '已启用' : '未启用'}</h3>
+    <div className="mt-5 border-t border-[#ece8e0] pt-5" data-nas-sync-section>
+      <p className="text-sm font-medium text-[#3d3a34]">飞牛 NAS 存储</p>
       <p className="mt-1 text-xs leading-5 text-[#6e6a61]">
-        适用于已部署镜像服务的服务器或 NAS。启用后，本页会把后续变更和截图原件单向上传到本站。已有数据需手动全量同步。
+        保存项目、增删截图时会自动把项目数据和截图原文件同步到飞牛；本机 IndexedDB 继续作为离线工作副本。飞牛存储需要登录后才能同步或恢复。
       </p>
-      <p className="mt-1 text-xs leading-5 text-[#6e6a61]">
-        删除本机系统不会删除远端副本。远端保留旧图片，可能含敏感信息。关闭镜像或刷新页面后授权失效。
-      </p>
-      {!enabled ? (
-        <form className="mt-3" autoComplete="off" onSubmit={handleEnable}>
-          <label className={FIELD_LABEL} htmlFor="nas-password">镜像服务读写密码</label>
-          <div className="mt-1 flex flex-wrap gap-2">
-            <input
-              id="nas-password" ref={passwordInput} required type="password" autoComplete="off"
-              readOnly={blocked} aria-invalid={authFailed} aria-describedby={authFailed ? 'nas-auth-error' : undefined}
-              onChange={() => setAuthFailed(false)} className={`${FIELD_CONTROL} min-h-11 min-w-0 flex-1 basis-40`}
-            />
-            <button type="submit" disabled={blocked} className={`${BUTTON_PRIMARY} !min-h-11`}>
-              {busy === 'enable' ? '验证中…' : '启用镜像'}
-            </button>
-          </div>
-          {authFailed && <p id="nas-auth-error" role="alert" className={FIELD_ERROR}>未能启用，请检查本站镜像服务和读写密码后重试。</p>}
+
+      {auth === null ? (
+        <div className="mt-2 rounded-lg border border-[#e6e2da] bg-[#faf9f5] px-3 py-2 text-xs leading-5 text-[#5c5850]">
+          {authError ? `检测登录状态失败：${authError.slice(0, 120)}` : '正在检测飞牛存储登录状态…'}
+        </div>
+      ) : !auth.configured ? (
+        <div className="mt-2 rounded-lg border border-[#f3d9a4] bg-[#fef9ee] px-3 py-3 text-xs leading-5 text-[#78350f]">
+          后端尚未初始化动态验证码登录。请在 NAS 上运行：
+          <code className="mx-1 rounded bg-white/70 px-1 py-0.5">sudo bash ops/generate-code.sh</code>
+          生成动态验证码后刷新此页面。
+        </div>
+      ) : !auth.authenticated ? (
+        <form onSubmit={(event) => void handleLogin(event)} className="mt-3 rounded-lg border border-[#e6e2da] bg-[#faf9f5] px-4 py-4">
+          <p className="text-sm font-medium text-[#3d3a34]">动态验证码连接</p>
+          <p className="mt-1 text-xs leading-5 text-[#6e6a61]">
+            动态验证码默认每 60 秒自动更新，可登录管理后台在右上角查看实时验证码，或在 NAS 上运行
+            <code className="mx-1 rounded bg-white/70 px-1 py-0.5">sudo bash ops/generate-code.sh</code>
+            获取当前验证码。
+          </p>
+          <input
+            className={`${INPUT_CLASS} mt-3 text-center font-mono text-lg tracking-[0.25em]`}
+            aria-label="动态验证码"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="000000"
+            value={code}
+            disabled={disabled}
+            onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+          />
+          <button
+            type="submit"
+            disabled={loggingIn || disabled}
+            className="mt-3 rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/10 px-4 py-2 text-sm font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/15 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {loggingIn ? '验证中…' : '验证并连接'}
+          </button>
         </form>
       ) : (
         <>
-          <div role="status" className="mt-2 rounded-lg border border-[#e6e2da] bg-[#faf9f5] px-3 py-2 text-xs leading-5 text-[#5c5850] [overflow-wrap:anywhere]">
-            {health === 'failed' ? '无法读取镜像状态，请检查连接。' : health ? `远端有 ${health.projectCount} 个系统、${health.imageCount} 张截图` : '正在读取镜像状态…'}
+          <div className="mt-2 rounded-lg border border-[#e6e2da] bg-[#faf9f5] px-3 py-2 text-xs leading-5 text-[#5c5850]">
+            {health ? (
+              <span>
+                已连接：飞牛上现有 {health.projectCount} 个系统、{health.imageCount} 张截图
+              </span>
+            ) : healthError ? (
+              <span className="text-[#b45309]">未连接飞牛存储服务：{healthError.slice(0, 120)}</span>
+            ) : (
+              <span>正在检测飞牛存储服务…</span>
+            )}
             <span className="mt-1 block">
-              {syncing ? '正在同步…' : lastSyncAt ? `最近同步：${new Date(lastSyncAt).toLocaleString('zh-CN', { hour12: false })}` : '尚未同步'}
+              {syncState.syncing ? '正在同步…' : `最近同步：${formatTime(syncState.lastSyncAt)}`}
             </span>
-            {lastError && <span className="mt-1 block text-[#b91c1c]">最近错误：{lastError.slice(0, 180)}</span>}
+            {syncState.lastError && (
+              <span className="mt-1 block text-[#b91c1c]">最近错误：{syncState.lastError.slice(0, 180)}</span>
+            )}
           </div>
-          <p className="mt-2 text-xs leading-5 text-[#6e6a61]">恢复只补齐本机缺失的系统，不覆盖已有系统和本机预设。</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" onClick={disableNas} className={`${BUTTON_SECONDARY} !min-h-11`}>关闭镜像</button>
-            <button type="button" onClick={handleRestore} disabled={blocked} className={`${BUTTON_SECONDARY} !min-h-11`}>
-              {busy === 'restore' ? '恢复中…' : '恢复缺失系统'}
+            <button
+              type="button"
+              onClick={() => void handleSync()}
+              disabled={disabled || busy !== null || syncState.syncing}
+              className="rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/10 px-4 py-2 text-sm font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/15 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {busy === 'sync' ? '同步中…' : '立即同步到飞牛'}
             </button>
-            <button type="button" onClick={handleSync} disabled={blocked} className={`${BUTTON_PRIMARY} !min-h-11`}>
-              {busy === 'sync' ? '同步中…' : '全量同步到远端'}
+            <button
+              type="button"
+              onClick={() => void handleRestore()}
+              disabled={disabled || busy !== null || syncState.syncing}
+              className={BUTTON_SECONDARY}
+            >
+              {busy === 'restore' ? '恢复中…' : '从飞牛恢复缺失系统'}
+            </button>
+            <button type="button" onClick={() => void handleLogout()} disabled={disabled} className={`${BUTTON_SECONDARY} disabled:cursor-not-allowed disabled:opacity-45`}>
+              退出登录
             </button>
           </div>
         </>
       )}
-      {restored > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#5c5850]">
-          <span role="status">已恢复 {restored} 个系统，刷新页面后可在列表中查看。</span>
-          <button type="button" className={`${BUTTON_SECONDARY} !min-h-11`} disabled={blocked} onClick={() => {
-            if (hasPendingWrites()) showToast('请等待本机保存完成后再刷新。', 'info');
-            else window.location.reload();
-          }}>完成并刷新</button>
-        </div>
-      )}
-    </section>
+    </div>
   );
 };

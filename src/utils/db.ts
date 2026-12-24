@@ -53,12 +53,12 @@ const DB_OPEN_TIMEOUT_MS = 60000;
 // 「还在写」误判成「保存失败」，而 withTimeout 只是 reject，底层事务并不会取消，因此写路径放宽。
 const DB_DOC_TIMEOUT_MS = 120000;
 
-type NasNotifyAction = 'project' | 'project-delete' | 'group' | 'group-delete' | 'preset';
-/** 通知自托管镜像模块（动态导入，避免与 nasSync 循环依赖；失败不影响本地保存）。 */
-function notifyNas(action: NasNotifyAction, id: string): void {
+type NasNotifyAction = 'project' | 'project-delete' | 'group' | 'group-delete' | 'preset' | 'image-delete';
+/** 通知 NAS 镜像模块（动态导入，避免与 nasSync 循环依赖；失败不影响本地保存）。 */
+function notifyNas(action: NasNotifyAction, id: string, extra = ''): void {
   if (typeof window === 'undefined') return;
   void import('./nasSync')
-    .then((mod) => mod.notifyLocalChange(action, id))
+    .then((mod) => mod.notifyLocalChange(action, id, extra))
     .catch(() => undefined);
 }
 
@@ -1246,6 +1246,41 @@ export async function resolveImageData(projectId: string, image: ImageData): Pro
   }), 'resolveImageData');
 }
 
+/** 只读某项目 images store 中已有的图片 ID（不读 Base64 字节），供 NAS 镜像对比差异。 */
+export async function listProjectImageIds(projectId: string): Promise<string[]> {
+  const db = await openDB();
+  return withTimeout(new Promise<string[]>((resolve, reject) => {
+    const tx = db.transaction(IMAGES_STORE_NAME, 'readonly');
+    const request = tx.objectStore(IMAGES_STORE_NAME).index(IMAGES_PROJECT_INDEX).getAllKeys(projectId);
+    request.onsuccess = () => {
+      db.close();
+      const prefix = `${projectId}:`;
+      resolve(((request.result as IDBValidKey[]) ?? []).map(String)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length)));
+    };
+    request.onerror = () => { db.close(); reject(request.error); };
+  }), 'listProjectImageIds');
+}
+
+/** 取单张图片记录（含 Base64 字节），供 NAS 镜像逐张上传，避免整项目一次性读入内存。 */
+export async function getStoredImageRecord(projectId: string, imageId: string): Promise<StoredImage | null> {
+  const db = await openDB();
+  return withTimeout(new Promise<StoredImage | null>((resolve, reject) => {
+    const tx = db.transaction(IMAGES_STORE_NAME, 'readonly');
+    const request = tx.objectStore(IMAGES_STORE_NAME).get(imageRecordKey(projectId, imageId));
+    request.onsuccess = () => {
+      db.close();
+      const stored = request.result as StoredImage | undefined;
+      if (!stored) { resolve(null); return; }
+      if (stored.key !== imageRecordKey(projectId, imageId) || stored.projectId !== projectId || stored.imageId !== imageId
+        || typeof stored.data !== 'string' || !stored.data) { resolve(null); return; }
+      resolve(stored);
+    };
+    request.onerror = () => { db.close(); reject(request.error); };
+  }), 'getStoredImageRecord');
+}
+
 /** 一次性取出某项目的全部图片字节（报告导出、数据包导出用），避免逐张开事务。 */
 export async function resolveImagesForProject(projectId: string): Promise<Map<string, string>> {
   const db = await openDB();
@@ -1274,7 +1309,8 @@ export async function addImageToProject(
   projectId: string,
   assetId: string,
   itemId: string,
-  image: ImageData
+  image: ImageData,
+  options: { notify?: boolean } = {}
 ): Promise<void> {
   const record = buildStoredImage(projectId, image);
   if (!record) throw new Error('图片没有内容，未写入');
@@ -1324,7 +1360,7 @@ export async function addImageToProject(
       }
     };
     docRequest.onerror = () => { failure = docRequest.error ?? new Error('读取项目失败'); };
-    tx.oncomplete = () => { clearTimeout(timer); db.close(); notifyNas('project', projectId); resolve(); };
+    tx.oncomplete = () => { clearTimeout(timer); db.close(); if (options.notify !== false) notifyNas('project', projectId); resolve(); };
     tx.onabort = () => {
       clearTimeout(timer); db.close();
       const error = failure ?? tx.error ?? new Error('图片保存事务已中止');
@@ -1371,6 +1407,7 @@ export async function removeImageFromProject(
     docRequest.onerror = () => { failure = docRequest.error ?? new Error('读取项目失败'); };
     tx.oncomplete = () => {
       db.close();
+      notifyNas('image-delete', projectId, imageId);
       notifyNas('project', projectId);
       resolve();
     };

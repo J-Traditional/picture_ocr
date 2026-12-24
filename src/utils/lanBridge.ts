@@ -97,10 +97,6 @@ function resetControl(): void {
   receivedGenerations.clear();
 }
 
-function isLocalHost(): boolean {
-  return window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost' || window.location.hostname === '::1';
-}
-
 async function requestControl<T>(path: string, options?: RequestInit): Promise<T> {
   const { response, data } = await requestJson(`${CONTROL_API}${path}`, {
     cache: 'no-store', ...options, headers: { 'x-evidence-control': '1', ...options?.headers },
@@ -185,7 +181,7 @@ const webBridge: LanBridge = {
     return requestControl<LanSessionStatus>('/start', {
       method: 'POST',
       headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ snapshot, selectedAddress }),
+      body: JSON.stringify({ snapshot, selectedAddress, clientOrigin: window.location.origin }),
     });
   },
   async stopSession() {
@@ -196,11 +192,11 @@ const webBridge: LanBridge = {
     return requestControl<LanSessionStatus>('/update', {
       method: 'POST',
       headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ snapshot }),
+      body: JSON.stringify({ snapshot, clientOrigin: window.location.origin }),
     });
   },
   getStatus() {
-    return requestControl<LanSessionStatus>('/status');
+    return requestControl<LanSessionStatus>(`/status?origin=${encodeURIComponent(window.location.origin)}`);
   },
   onImage(listener) {
     pollListeners.add(listener);
@@ -244,7 +240,6 @@ function serializeSessionLifecycle(bridge: LanBridge): LanBridge {
 export async function detectLanBridge(): Promise<LanBridge | null> {
   const nativeBridge = getNativeLanBridge();
   if (nativeBridge) return serializeSessionLifecycle(nativeBridge);
-  if (!isLocalHost()) return null;
   try {
     await webBridge.getStatus();
     return serializeSessionLifecycle(webBridge);

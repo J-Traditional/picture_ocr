@@ -311,7 +311,18 @@ const App: React.FC = () => {
   const lan = useLanGroupSession(lanBridge);
 
   useEffect(() => {
-    void detectLanBridge().then(setLanBridge);
+    let active = true;
+    const refreshLanBridge = () => {
+      void detectLanBridge().then((bridge) => {
+        if (active) setLanBridge(bridge);
+      });
+    };
+    refreshLanBridge();
+    window.addEventListener('nas-auth-changed', refreshLanBridge);
+    return () => {
+      active = false;
+      window.removeEventListener('nas-auth-changed', refreshLanBridge);
+    };
   }, []);
 
   useEffect(() => {

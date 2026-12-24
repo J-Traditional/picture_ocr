@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { decryptEvidenceBlob, encryptEvidenceBlob } from './evidencePackage';
 import { blobToDataUrl, compressImageBlob, dataUrlToBlob } from './imageCompression';
+import { detectImageMime, detectMimeFromFileName } from './imageMime';
 import { hydrateAssets, loadProject, resolveImageData } from './db';
 import { LEGACY_PROFILE, normalizeProfile, parseProfile, sanitizeFileNamePart } from './preset';
 import type {
@@ -264,13 +265,19 @@ export async function importDataPackage(
           for (const ref of itemExport.images) {
             const imageFile = zip.file(ref.path);
             if (!imageFile) continue;
-            const blob = await imageFile.async('blob');
+            const fileName = ref.path.split('/').pop() || 'image.png';
+            const rawBlob = await imageFile.async('blob');
+            const bytes = new Uint8Array(await rawBlob.arrayBuffer());
+            // JSZip 解出的 Blob.type 为空，必须按文件头/扩展名还原 MIME，
+            // 否则会被写成 data:application/octet-stream，上传到 NAS 时返回 415。
+            const mime = detectImageMime(bytes) || detectMimeFromFileName(fileName) || rawBlob.type;
+            const sourceBlob = mime && rawBlob.type !== mime ? new Blob([bytes], { type: mime }) : rawBlob;
             // 导入是入库入口之一，必须压缩；失败时 compressImageBlob 会退回原图。
-            const compressed = await compressImageBlob(blob);
+            const compressed = await compressImageBlob(sourceBlob);
             const dataUrl = await blobToDataUrl(compressed.blob);
             images.push({
               id: ref.id,
-              fileName: ref.path.split('/').pop() || 'image.png',
+              fileName,
               data: dataUrl,
               caption: ref.caption,
               uploadedAt: ref.uploadedAt,

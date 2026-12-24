@@ -71,3 +71,14 @@ ops/data/
 ops/backups/
 ops/__pycache__/
 __pycache__/
+
+# Mobile APK build artifacts / signing secrets
+public/picture-ocr-mobile.apk
+public/picture-ocr-mobile.zip
+public/picture-ocr-mobile-version.json
+mobile/build/
+mobile/*.apk
+mobile/*.idsig
+mobile/*.keystore
+mobile/signing.properties
+mobile/picture-ocr-mobile-version.json

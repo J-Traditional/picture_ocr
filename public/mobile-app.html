@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+  <meta name="theme-color" content="#f3f6f9" />
+  <title>证据采集 · 手机端</title>
+  <style>
+    :root {
+      --bg: #f1f3f7;
+      --surface: #ffffff;
+      --surface-soft: #f6f8fb;
+      --border: #e3e7ef;
+      --border-soft: #eaedf3;
+      --text: #1c2230;
+      --text-2: #475266;
+      --muted: #647084;
+      --muted-2: #8a94a6;
+      --accent: #0d7c73;
+      --accent-2: #0d9488;
+      --accent-soft: #eef9f7;
+      --accent-border: #b8e6e0;
+      --danger: #c53030;
+      --danger-soft: #fff5f5;
+      --danger-border: #f5c6ca;
+      --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; min-height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 15px; }
+    body { background-image: radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px); background-size: 20px 20px; }
+    button, input, select { font-family: inherit; }
+    button { border: 0; cursor: pointer; }
+    button:disabled { opacity: .48; cursor: not-allowed; }
+    .hidden { display: none !important; }
+
+    .screen { min-height: 100vh; display: flex; flex-direction: column; }
+    .login-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 18px; }
+    .login-card { width: min(100%, 420px); background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 26px 22px 22px; box-shadow: 0 10px 32px rgba(15, 23, 42, .08); }
+    .logo { width: 56px; height: 56px; border-radius: 16px; overflow: hidden; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(15, 23, 42, .08); }
+    .logo img { width: 100%; height: 100%; display: block; }
+    h1 { margin: 0; font-size: 21px; letter-spacing: -.01em; }
+    .sub { margin: 7px 0 20px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .label { display: block; font-size: 13px; color: var(--muted); margin: 0 0 7px; }
+    .code-input { width: 100%; padding: 14px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); color: var(--text); text-align: center; font-size: 28px; letter-spacing: .28em; font-variant-numeric: tabular-nums; outline: none; }
+    .code-input:focus { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 3px rgba(13, 124, 115, .12); }
+    .primary { width: 100%; margin-top: 16px; padding: 13px 16px; border-radius: 12px; background: var(--accent); color: #fff; font-size: 15px; font-weight: 650; }
+    .primary:active { background: #0a6861; }
+    .hint { margin: 16px 0 0; font-size: 12px; color: var(--muted); line-height: 1.75; }
+    .hint code { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; font-size: 11px; }
+    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger); font-size: 13px; line-height: 1.6; }
+
+    .topbar { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.95); border-bottom: 1px solid var(--border); backdrop-filter: blur(10px); }
+    .topbar-inner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+    .topbar .logo { width: 34px; height: 34px; border-radius: 10px; margin: 0; }
+    .topbar-title { flex: 1; min-width: 0; }
+    .topbar-title strong { display: block; font-size: 15px; }
+    .topbar-title span { display: block; font-size: 11px; color: var(--muted-2); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ghost { padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: #fff; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .main { padding: 12px 12px 28px; max-width: 720px; width: 100%; margin: 0 auto; }
+    .summary-strip { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 2px 2px 12px; color: var(--muted); font-size: 12px; }
+    .summary-strip .chip { background: rgba(255,255,255,.75); }
+    .card-list { display: flex; flex-direction: column; gap: 12px; }
+    .project-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, .04); }
+    .project-head { padding: 14px 14px 10px; display: flex; gap: 11px; align-items: flex-start; }
+    .project-mark { width: 40px; height: 40px; flex: 0 0 auto; border-radius: 12px; background: #f3f6f9; border: 1px solid #dce5ef; display: flex; align-items: center; justify-content: center; color: var(--accent); }
+    .project-title-wrap { min-width: 0; flex: 1; }
+    .project-title { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 700; letter-spacing: -.01em; word-break: break-word; }
+    .project-meta { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: var(--muted); line-height: 1.55; word-break: break-word; }
+    .code-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .card-meta-row { padding: 0 14px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); white-space: nowrap; }
+    .chip-strong { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .time { margin-left: auto; font-size: 11px; color: var(--muted-2); white-space: nowrap; }
+    .system-list { border-top: 1px solid var(--border-soft); }
+    .system-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: #fff; text-align: left; border-bottom: 1px solid var(--border-soft); }
+    .system-row:last-child { border-bottom: 0; }
+    .system-row:active { background: #f7fafc; }
+    .system-row:disabled { background: #fafbfd; }
+    .system-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); flex: 0 0 auto; box-shadow: 0 0 0 3px rgba(13, 148, 136, .12); }
+    .system-main { min-width: 0; flex: 1; }
+    .system-name { display: block; font-size: 13px; font-weight: 650; color: var(--text); word-break: break-word; }
+    .system-sub { margin-top: 2px; display: block; font-size: 11px; color: var(--muted-2); line-height: 1.5; }
+    .enter-text { flex: 0 0 auto; font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+    .archived .enter-text { color: var(--muted-2); }
+
+    .capture-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .capture-title { min-width: 0; flex: 1; }
+    .capture-title strong { display: block; font-size: 15px; line-height: 1.4; word-break: break-word; }
+    .capture-title span { display: block; margin-top: 2px; font-size: 11px; color: var(--muted-2); line-height: 1.5; word-break: break-word; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px; box-shadow: 0 1px 3px rgba(15, 23, 42, .04); margin-bottom: 12px; }
+    .form-row { margin-bottom: 12px; }
+    .form-row:last-child { margin-bottom: 0; }
+    select { width: 100%; padding: 11px 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-soft); color: var(--text); font-size: 14px; outline: none; }
+    select:focus { border-color: var(--accent-2); background: #fff; }
+    .status-line { font-size: 12px; color: var(--muted); line-height: 1.65; }
+    .status-line strong { color: var(--text); }
+    .item-list { display: flex; flex-direction: column; gap: 10px; }
+    .item { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 2px rgba(15, 23, 42, .03); }
+    .item-main { flex: 1; min-width: 0; }
+    .item-label { font-size: 14px; font-weight: 600; line-height: 1.45; word-break: break-word; }
+    .item-meta { margin-top: 3px; font-size: 11px; color: var(--muted-2); }
+    .item-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+    .capture-btn { padding: 9px 10px; border-radius: 10px; border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 650; white-space: nowrap; }
+    .capture-btn.gallery { border-color: var(--border); background: #fff; color: var(--muted); }
+    .empty { padding: 30px 14px; text-align: center; color: var(--muted-2); font-size: 13px; background: var(--surface); border: 1px dashed var(--border); border-radius: 14px; }
+    .toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50; max-width: calc(100% - 28px); padding: 11px 15px; border-radius: 12px; background: rgba(15, 23, 42, .92); color: #fff; font-size: 13px; line-height: 1.5; box-shadow: 0 8px 24px rgba(15, 23, 42, .25); text-align: center; }
+    .toast.error { background: #b91c1c; }
+    .toast.success { background: #0b665f; }
+    .uploading { position: fixed; inset: 0; z-index: 40; background: rgba(15, 23, 42, .18); display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .uploading-card { background: #fff; border-radius: 14px; padding: 18px 22px; font-size: 14px; color: var(--text); box-shadow: 0 12px 32px rgba(15, 23, 42, .2); display: flex; align-items: center; gap: 10px; }
+    .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(13,124,115,.25); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .item-thumbs { display: flex; gap: 4px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+    .item-thumbs img { width: 38px; height: 38px; object-fit: cover; border-radius: 7px; border: 1px solid var(--border); background: #eef1f4; display: block; }
+    .item-thumbs .thumb-more { font-size: 11px; color: var(--muted-2); }
+    .modal { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .55); display: flex; align-items: center; justify-content: center; padding: 14px; }
+    .modal.hidden { display: none !important; }
+    .preview-card { width: min(100%, 720px); max-height: 88vh; overflow: auto; background: #fff; border-radius: 16px; padding: 14px; box-shadow: 0 18px 48px rgba(15, 23, 42, .28); }
+    .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .preview-head strong { font-size: 15px; line-height: 1.4; word-break: break-word; }
+    .preview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .preview-thumb { display: block; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: #eef1f4; border: 1px solid var(--border); }
+    .preview-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .preview-empty { grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--muted-2); font-size: 13px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+    .modal-actions .primary { width: auto; margin-top: 0; padding: 10px 16px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div id="loginScreen" class="screen hidden">
+    <div class="login-wrap">
+      <form id="loginForm" class="login-card">
+        <div class="logo"><img src="./icons/icon-192.png" alt="" /></div>
+        <h1>证据采集 · 手机端</h1>
+        <p class="sub">连接飞牛 NAS 后采集照片，照片会直接保存到飞牛对应的项目检查项中。</p>
+        <label class="label" for="code">动态验证码</label>
+        <input id="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required />
+        <button id="loginBtn" class="primary" type="submit">验证并连接</button>
+        <div id="loginMsg" class="msg hidden"></div>
+        <p class="hint">动态验证码可在飞牛管理后台右上角查看，或在 NAS 上运行 <code>sudo bash ops/generate-code.sh</code> 获取。验证码每 60 秒自动更新。</p>
+      </form>
+    </div>
+  </div>
+
+  <div id="appScreen" class="screen hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="logo"><img src="./icons/icon-192.png" alt="" /></div>
+        <div class="topbar-title">
+          <strong>证据采集 · 手机端</strong>
+          <span id="serverLabel">飞牛 NAS</span>
+        </div>
+        <button id="settingsBtn" class="ghost hidden" type="button">设置</button>
+        <button id="refreshBtn" class="ghost" type="button">刷新</button>
+        <button id="logoutBtn" class="ghost" type="button">退出</button>
+      </div>
+    </header>
+    <main class="main">
+      <section id="projectsView">
+        <div id="summaryStrip" class="summary-strip"></div>
+        <div id="projectCards" class="card-list"></div>
+        <div id="projectsEmpty" class="empty hidden">暂无项目数据，请先在电脑端同步项目到飞牛。</div>
+      </section>
+
+      <section id="captureView" class="hidden">
+        <div class="capture-head">
+          <button id="backToProjects" class="ghost" type="button">← 返回项目</button>
+          <div class="capture-title">
+            <strong id="captureTitle"></strong>
+            <span id="captureSub"></span>
+          </div>
+        </div>
+        <section class="panel">
+          <div class="form-row">
+            <label class="label" for="categorySelect">分类</label>
+            <select id="categorySelect"></select>
+          </div>
+          <div class="form-row">
+            <label class="label" for="assetSelect">资产</label>
+            <select id="assetSelect"></select>
+          </div>
+          <div class="status-line" id="targetInfo">请选择检查项后拍照或从相册选择图片。</div>
+        </section>
+        <section id="itemList" class="item-list"></section>
+        <div id="emptyState" class="empty hidden">该资产暂无可采集的检查项。</div>
+      </section>
+    </main>
+  </div>
+
+  <input id="cameraInput" class="file-input" type="file" accept="image/*" capture="environment" />
+  <input id="galleryInput" class="file-input" type="file" accept="image/*" multiple />
+  <div id="toast" class="toast hidden"></div>
+  <div id="uploadingOverlay" class="uploading hidden"><div class="uploading-card"><span class="spinner"></span><span id="uploadingText">正在上传照片…</span></div></div>
+  <div id="previewModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="preview-card">
+      <div class="preview-head">
+        <strong id="previewTitle">照片预览</strong>
+        <button id="previewClose" class="ghost" type="button">关闭</button>
+      </div>
+      <div id="previewGrid" class="preview-grid"></div>
+      <div id="previewActions" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const API = '/api/nas';
+      const $ = (id) => document.getElementById(id);
+      let library = null;
+      let selectedProjectId = '';
+      let selectedCategoryId = '';
+      let selectedAssetId = '';
+      let currentView = 'projects';
+      let targetItem = null;
+      let toastTimer = null;
+      let uploading = false;
+      let previewMode = '';
+      let previewObjectUrls = [];
+
+      const androidBridge = window.AndroidSettings || null;
+      if (androidBridge) {
+        $('settingsBtn').classList.remove('hidden');
+        $('settingsBtn').addEventListener('click', () => { try { androidBridge.openSettings(); } catch { /* ignore */ } });
+        try { androidBridge.ready(); } catch { /* ignore */ }
+      }
+
+      async function checkForAppUpdate(manual) {
+        if (!androidBridge || typeof androidBridge.showUpdate !== 'function') return;
+        let current = 0;
+        try { current = Number(androidBridge.getVersionCode()); } catch { current = 0; }
+        if (!current) return;
+        try {
+          const response = await fetch('/picture-ocr-mobile-version.json?ts=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          const data = await response.json();
+          if (Number(data.versionCode) > current) {
+            try { androidBridge.showUpdate(JSON.stringify(data), Boolean(manual)); } catch { /* ignore */ }
+          } else if (manual) {
+            try { androidBridge.toast('当前已是最新版本'); } catch { /* ignore */ }
+          }
+        } catch (error) {
+          if (manual) { try { androidBridge.toast('暂时无法检查更新，请稍后再试'); } catch { /* ignore */ } }
+        }
+      }
+      window.__checkUpdate = (manual) => { void checkForAppUpdate(Boolean(manual)); };
+      if (androidBridge) {
+        window.setTimeout(() => { void checkForAppUpdate(false); }, 1500);
+        window.setInterval(() => { void checkForAppUpdate(false); }, 15 * 60 * 1000);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkForAppUpdate(false); });
+      }
+
+      function show(el, visible) { el.classList.toggle('hidden', !visible); }
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+      }
+      function fmtTime(value) {
+        if (!value) return '';
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', { hour12: false });
+      }
+      function showToast(text, type) {
+        const el = $('toast');
+        el.textContent = text;
+        el.className = 'toast' + (type ? ' ' + type : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+      }
+      function showLoginMessage(text) {
+        const el = $('loginMsg');
+        if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+        el.textContent = text;
+        el.classList.remove('hidden');
+      }
+      function showLoginScreen() {
+        show($('appScreen'), false);
+        show($('loginScreen'), true);
+        $('code').value = '';
+        $('code').focus();
+      }
+      function showAppScreen() {
+        show($('loginScreen'), false);
+        show($('appScreen'), true);
+      }
+      function showProjectsView() {
+        currentView = 'projects';
+        show($('projectsView'), true);
+        show($('captureView'), false);
+        window.scrollTo(0, 0);
+      }
+      function showCaptureView() {
+        currentView = 'capture';
+        show($('projectsView'), false);
+        show($('captureView'), true);
+        window.scrollTo(0, 0);
+      }
+      async function api(path, options) {
+        const response = await fetch(API + path, { cache: 'no-store', credentials: 'same-origin', ...(options || {}) });
+        let data = {};
+        try { data = await response.json(); } catch { data = {}; }
+        if (response.status === 401) {
+          const error = new Error(data.error || data.message || '登录已过期，请重新输入动态验证码。');
+          error.auth = true;
+          throw error;
+        }
+        if (!response.ok) throw new Error(data.error || data.message || ('请求失败（HTTP ' + response.status + '）'));
+        return data;
+      }
+
+      function systemStats(entry) {
+        const doc = entry.document || {};
+        let itemCount = 0;
+        let imageCount = 0;
+        for (const asset of doc.assets || []) {
+          for (const item of asset.items || []) {
+            itemCount += 1;
+            imageCount += (item.images || []).length;
+          }
+        }
+        return { assetCount: (doc.assets || []).length, itemCount, imageCount };
+      }
+      function projectTitle(entry) {
+        const doc = entry.document || {};
+        const meta = doc.meta || {};
+        return meta.systemName || meta.projectName || doc.id;
+      }
+      function currentProject() {
+        return (library?.projects || []).find((entry) => entry.document && entry.document.id === selectedProjectId) || null;
+      }
+      function currentDoc() { return currentProject()?.document || null; }
+      function currentAsset() {
+        const doc = currentDoc();
+        return doc ? (doc.assets || []).find((asset) => asset.id === selectedAssetId) || null : null;
+      }
+
+      function buildCards() {
+        const projects = (library?.projects || []).filter((entry) => entry.document && entry.document.id);
+        const groups = library?.groups || [];
+        const groupMap = new Map(groups.map((group) => [group.id, group]));
+        const cards = [];
+        const byGroup = new Map();
+        for (const entry of projects) {
+          const gid = entry.document.groupId;
+          if (gid) {
+            if (!byGroup.has(gid)) byGroup.set(gid, []);
+            byGroup.get(gid).push(entry);
+          } else {
+            cards.push({ key: 'system:' + entry.document.id, group: null, systems: [entry] });
+          }
+        }
+        for (const [gid, systems] of byGroup) cards.push({ key: gid, group: groupMap.get(gid) || null, systems });
+        for (const group of groups) {
+          if (!byGroup.has(group.id)) cards.push({ key: group.id, group, systems: [] });
+        }
+        cards.sort((a, b) => {
+          if ((a.systems.length === 0) !== (b.systems.length === 0)) return a.systems.length === 0 ? 1 : -1;
+          const ta = Math.max(a.group?.updatedAt || 0, ...a.systems.map((s) => s.document?.updatedAt || 0));
+          const tb = Math.max(b.group?.updatedAt || 0, ...b.systems.map((s) => s.document?.updatedAt || 0));
+          return tb - ta;
+        });
+        return cards;
+      }
+
+      function renderProjects() {
+        const cards = buildCards();
+        const container = $('projectCards');
+        const projects = (library?.projects || []).filter((entry) => entry.document && entry.document.id);
+        let totalImages = 0;
+        for (const entry of projects) totalImages += systemStats(entry).imageCount;
+        $('summaryStrip').innerHTML = '<span class="chip chip-strong">' + cards.length + ' 个项目卡片</span>'
+          + '<span class="chip">' + projects.length + ' 个系统</span>'
+          + '<span class="chip">' + totalImages + ' 张截图</span>';
+        show($('projectsEmpty'), cards.length === 0);
+        if (!cards.length) { container.innerHTML = ''; return; }
+        container.innerHTML = cards.map((card) => {
+          const group = card.group || {};
+          const firstDoc = card.systems[0]?.document || {};
+          const firstMeta = firstDoc.meta || {};
+          const isIndependent = card.systems.length === 1 && !firstDoc.groupId && !card.group;
+          const title = isIndependent
+            ? (firstMeta.projectName || firstMeta.systemName || firstDoc.id || '未命名项目')
+            : (group.projectName || firstMeta.projectName || firstMeta.systemName || card.systems[0]?.document?.id || '未命名项目');
+          const projectCode = group.projectCode || firstMeta.projectCode || '';
+          const unitName = group.unitName || firstMeta.unitName || '';
+          const reportDate = group.reportDate || firstMeta.reportDate || '';
+          let imageCount = 0;
+          for (const system of card.systems) imageCount += systemStats(system).imageCount;
+          const updatedAt = Math.max(group.updatedAt || 0, ...card.systems.map((s) => s.document?.updatedAt || 0));
+          const systemHtml = card.systems.map((entry) => {
+            const doc = entry.document || {};
+            const meta = doc.meta || {};
+            const stats = systemStats(entry);
+            const archived = Boolean(doc.archive);
+            return '<button type="button" class="system-row' + (archived ? ' archived' : '') + '" data-project-id="' + escapeHtml(doc.id) + '" ' + (archived ? 'disabled' : '') + '>'
+              + '<span class="system-dot" aria-hidden="true"></span>'
+              + '<span class="system-main"><span class="system-name">' + escapeHtml(meta.systemName || meta.projectName || doc.id) + '</span>'
+              + '<span class="system-sub">' + stats.assetCount + ' 项资产 · ' + stats.itemCount + ' 个检查项 · ' + stats.imageCount + ' 张截图' + (archived ? ' · 已归档' : '') + '</span></span>'
+              + '<span class="enter-text">' + (archived ? '已归档' : '进入采集 ›') + '</span>'
+              + '</button>';
+          }).join('') || '<div class="empty" style="border:0;border-radius:0;background:#fafbfd">该项目组暂无系统</div>';
+          return '<article class="project-card">'
+            + '<div class="project-head">'
+            + '<span class="project-mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>'
+            + '<div class="project-title-wrap"><h2 class="project-title">' + escapeHtml(title) + '</h2>'
+            + '<div class="project-meta">' + (projectCode ? '<span class="code-badge">' + escapeHtml(projectCode) + '</span>' : '') + (unitName ? '<span>' + escapeHtml(unitName) + '</span>' : '') + (reportDate ? '<span>报告日期：' + escapeHtml(reportDate) + '</span>' : '') + '</div></div>'
+            + '</div>'
+            + '<div class="card-meta-row"><span class="chip chip-strong">' + card.systems.length + ' 个系统</span><span class="chip">' + imageCount + ' 张截图</span>' + (updatedAt ? '<span class="time">更新于 ' + escapeHtml(fmtTime(updatedAt)) + '</span>' : '') + '</div>'
+            + '<div class="system-list">' + systemHtml + '</div>'
+            + '</article>';
+        }).join('');
+      }
+
+      function sortedCategories(doc) {
+        return (doc?.categories || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+      }
+      function populateSelect(select, options, value) {
+        select.innerHTML = '';
+        options.forEach((option) => {
+          const el = document.createElement('option');
+          el.value = option.value;
+          el.textContent = option.label;
+          select.appendChild(el);
+        });
+        if (options.some((option) => option.value === value)) select.value = value;
+        else if (options[0]) select.value = options[0].value;
+        return select.value;
+      }
+      function renderCaptureSelectors() {
+        const doc = currentDoc();
+        if (!doc) { showProjectsView(); return; }
+        const groups = library?.groups || [];
+        const group = groups.find((g) => g.id === doc.groupId);
+        $('captureTitle').textContent = doc.meta?.systemName || doc.meta?.projectName || doc.id;
+        const subParts = [];
+        if (group?.projectName) subParts.push(group.projectName);
+        if (doc.meta?.projectCode || group?.projectCode) subParts.push(doc.meta?.projectCode || group?.projectCode);
+        if (doc.meta?.unitName || group?.unitName) subParts.push(doc.meta?.unitName || group?.unitName);
+        $('captureSub').textContent = subParts.join(' · ') || doc.id;
+
+        const categories = sortedCategories(doc);
+        const categoryOptions = categories.map((category) => {
+          const assetCount = (doc.assets || []).filter((asset) => asset.categoryId === category.id).length;
+          return { value: category.id, label: category.name + (assetCount ? '（' + assetCount + ' 项资产）' : '（暂无资产）') };
+        });
+        let nextCategory = categories.some((c) => c.id === selectedCategoryId) ? selectedCategoryId : '';
+        if (!nextCategory) {
+          nextCategory = (categories.find((category) => (doc.assets || []).some((asset) => asset.categoryId === category.id)) || categories[0] || {}).id || '';
+        }
+        selectedCategoryId = populateSelect($('categorySelect'), categoryOptions, nextCategory);
+        const assets = (doc.assets || []).filter((asset) => asset.categoryId === selectedCategoryId);
+        let nextAsset = assets.some((asset) => asset.id === selectedAssetId) ? selectedAssetId : '';
+        if (!nextAsset) {
+          nextAsset = (assets.find((asset) => (asset.items || []).length > 0) || assets[0] || {}).id || '';
+        }
+        selectedAssetId = populateSelect($('assetSelect'), assets.map((asset) => {
+          const imageCount = (asset.items || []).reduce((sum, item) => sum + ((item.images || []).length), 0);
+          return { value: asset.id, label: asset.name + '（' + imageCount + ' 张）' };
+        }), nextAsset);
+        renderItems();
+      }
+
+      function imageUrl(projectId, imageId) {
+        return API + '/projects/' + encodeURIComponent(projectId) + '/images/' + encodeURIComponent(imageId);
+      }
+      function closePreview() {
+        if (previewMode === 'pending') {
+          for (const url of previewObjectUrls) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }
+          previewObjectUrls = [];
+          targetItem = null;
+          if (!uploading) {
+            $('cameraInput').value = '';
+            $('galleryInput').value = '';
+          }
+        }
+        previewMode = '';
+        $('previewModal').classList.add('hidden');
+        $('previewActions').innerHTML = '';
+      }
+      function openItemPreview(item) {
+        const images = item.images || [];
+        previewMode = 'item';
+        previewObjectUrls = [];
+        $('previewTitle').textContent = (item.label || item.id) + ' · ' + images.length + ' 张照片';
+        $('previewGrid').innerHTML = images.length
+          ? images.map((im) => '<div class="preview-thumb"><img loading="lazy" src="' + imageUrl(selectedProjectId, im.id) + '" alt="' + escapeHtml(im.fileName || im.id) + '" /></div>').join('')
+          : '<div class="preview-empty">暂无照片</div>';
+        $('previewActions').innerHTML = '';
+        $('previewModal').classList.remove('hidden');
+      }
+      function openSelectedPreview(files) {
+        if (!targetItem || !files.length) return;
+        const target = { ...targetItem };
+        if (previewMode === 'pending') {
+          for (const url of previewObjectUrls) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }
+        }
+        previewObjectUrls = files.map((file) => URL.createObjectURL(file));
+        previewMode = 'pending';
+        $('previewTitle').textContent = '待上传 ' + files.length + ' 张照片 → ' + target.label;
+        $('previewGrid').innerHTML = files.map((file, index) => '<div class="preview-thumb"><img src="' + previewObjectUrls[index] + '" alt="' + escapeHtml(file.name || '') + '" /></div>').join('');
+        $('previewActions').innerHTML = '<button id="previewCancel" class="ghost" type="button">取消</button><button id="previewUpload" class="primary" type="button">上传 ' + files.length + ' 张</button>';
+        $('previewModal').classList.remove('hidden');
+        $('previewCancel').addEventListener('click', closePreview);
+        $('previewUpload').addEventListener('click', () => {
+          const uploadFiles = files.slice();
+          closePreview();
+          void startUploadFiles(uploadFiles, target);
+        });
+      }
+
+      function renderItems() {
+        const doc = currentDoc();
+        const asset = currentAsset();
+        const list = $('itemList');
+        list.innerHTML = '';
+        if (!doc || !asset) {
+          show($('emptyState'), true);
+          $('targetInfo').textContent = asset ? '该资产暂无可采集的检查项。' : '请选择分类和资产后拍照或从相册选择图片。';
+          return;
+        }
+        show($('emptyState'), false);
+        const archived = Boolean(doc.archive);
+        $('targetInfo').innerHTML = '资产：<strong>' + escapeHtml(asset.name) + '</strong> · 共 ' + ((asset.items || []).length) + ' 个检查项' + (archived ? ' · <span style="color:#b45309">已归档，禁止写入</span>' : '');
+        const items = asset.items || [];
+        if (!items.length) { show($('emptyState'), true); return; }
+        items.forEach((item) => {
+          const row = document.createElement('div');
+          row.className = 'item';
+          row.dataset.itemId = item.id;
+          const refs = item.images || [];
+          const thumbs = refs.length
+            ? '<div class="item-thumbs">' + refs.slice(0, 4).map((im) => '<img loading="lazy" src="' + imageUrl(selectedProjectId, im.id) + '" alt="" />').join('') + (refs.length > 4 ? '<span class="thumb-more">+' + (refs.length - 4) + '</span>' : '') + '</div>'
+            : '';
+          row.innerHTML = '<div class="item-main"><div class="item-label">' + escapeHtml(item.label || item.id) + '</div><div class="item-meta">已采 ' + refs.length + ' 张' + (item.required ? ' · 必填' : '') + '</div>' + thumbs + '</div>';
+          const actions = document.createElement('div');
+          actions.className = 'item-actions';
+          const cameraBtn = document.createElement('button');
+          cameraBtn.type = 'button';
+          cameraBtn.className = 'capture-btn';
+          cameraBtn.textContent = '拍照';
+          cameraBtn.disabled = archived;
+          cameraBtn.addEventListener('click', () => openPicker(item, true));
+          const galleryBtn = document.createElement('button');
+          galleryBtn.type = 'button';
+          galleryBtn.className = 'capture-btn gallery';
+          galleryBtn.textContent = '相册';
+          galleryBtn.disabled = archived;
+          galleryBtn.addEventListener('click', () => openPicker(item, false));
+          actions.appendChild(cameraBtn);
+          actions.appendChild(galleryBtn);
+          row.appendChild(actions);
+          list.appendChild(row);
+        });
+      }
+
+      function openCapture(projectId) {
+        const entry = (library?.projects || []).find((e) => e.document && e.document.id === projectId);
+        if (!entry) return;
+        if (entry.document.archive) { showToast('该系统已归档，只读，不能继续采集', 'error'); return; }
+        selectedProjectId = projectId;
+        selectedCategoryId = '';
+        selectedAssetId = '';
+        renderCaptureSelectors();
+        showCaptureView();
+      }
+
+      function openPicker(item, camera) {
+        if (uploading || !currentDoc() || !currentAsset()) return;
+        targetItem = { projectId: selectedProjectId, assetId: selectedAssetId, itemId: item.id, label: item.label || item.id };
+        const input = camera ? $('cameraInput') : $('galleryInput');
+        input.value = '';
+        input.click();
+      }
+
+      function sniffMime(bytes) {
+        if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+        if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'image/png';
+        if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+        if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+        if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+        return '';
+      }
+      function loadImage(blob) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+          img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片无法解码')); };
+          img.src = url;
+        });
+      }
+      function canvasToBlob(canvas, quality) {
+        return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      }
+      async function prepareImage(file) {
+        if (!file) throw new Error('没有选择图片');
+        const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+        const sniffed = sniffMime(bytes);
+        const originalMime = sniffed || file.type || '';
+        const supported = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'];
+        let blob = file;
+        let mime = originalMime;
+        let fileName = file.name || ('photo-' + Date.now() + '.jpg');
+        let needCompress = !supported.includes(originalMime) || file.size > 1024 * 1024;
+        let img = null;
+        try { img = await loadImage(file); } catch { img = null; }
+        if (img && Math.max(img.naturalWidth, img.naturalHeight) > 1920) needCompress = true;
+        if (needCompress) {
+          if (!img) throw new Error('不支持的图片格式，且无法转换');
+          const longest = Math.max(img.naturalWidth, img.naturalHeight);
+          const scale = longest > 1920 ? 1920 / longest : 1;
+          const width = Math.max(1, Math.round(img.naturalWidth * scale));
+          const height = Math.max(1, Math.round(img.naturalHeight * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('无法处理图片');
+          ctx.drawImage(img, 0, 0, width, height);
+          const compressed = await canvasToBlob(canvas, 0.82);
+          if (compressed && (compressed.size < file.size || !supported.includes(originalMime))) {
+            blob = compressed;
+            mime = 'image/jpeg';
+            fileName = fileName.replace(/\.[^.]+$/, '') + '.jpg';
+          }
+        }
+        if (!supported.includes(mime)) throw new Error('仅支持 JPG、PNG、GIF、WebP、BMP 图片');
+        return { blob, mime, fileName };
+      }
+      function makeImageId() {
+        const random = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
+        return 'mob-' + Date.now() + '-' + random;
+      }
+
+      async function uploadOneFile(target, file) {
+        const prepared = await prepareImage(file);
+        const imageId = makeImageId();
+        const params = new URLSearchParams({ assetId: target.assetId, itemId: target.itemId, imageId });
+        const response = await fetch(API + '/mobile/projects/' + encodeURIComponent(target.projectId) + '/images?' + params.toString(), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': prepared.mime,
+            'X-File-Name': encodeURIComponent(prepared.fileName),
+            'X-Evidence-Mobile': '1',
+          },
+          body: prepared.blob,
+        });
+        let data = {};
+        try { data = await response.json(); } catch { data = {}; }
+        if (response.status === 401) {
+          const error = new Error('登录已过期，请重新输入动态验证码。');
+          error.auth = true;
+          throw error;
+        }
+        if (!response.ok) throw new Error(data.error || data.message || ('上传失败（HTTP ' + response.status + '）'));
+        const doc = currentDoc();
+        if (doc) {
+          const asset = (doc.assets || []).find((a) => a.id === target.assetId);
+          const item = asset?.items?.find((i) => i.id === target.itemId);
+          if (item) {
+            item.images = item.images || [];
+            item.images.push({ id: imageId, fileName: prepared.fileName, caption: '', uploadedAt: data.image?.uploadedAt || new Date().toISOString() });
+          }
+        }
+      }
+
+      async function startUploadFiles(files, target) {
+        if (!files.length) return;
+        uploading = true;
+        show($('uploadingOverlay'), true);
+        let success = 0;
+        let lastError = '';
+        try {
+          for (let index = 0; index < files.length; index += 1) {
+            $('uploadingText').textContent = files.length > 1
+              ? '正在上传第 ' + (index + 1) + '/' + files.length + ' 张照片到飞牛…'
+              : '正在上传照片到飞牛…';
+            try {
+              await uploadOneFile(target, files[index]);
+              success += 1;
+            } catch (error) {
+              if (error && error.auth) {
+                showLoginScreen();
+                showLoginMessage(error.message);
+                break;
+              }
+              lastError = error instanceof Error ? error.message : String(error);
+            }
+          }
+          renderCaptureSelectors();
+          if (success > 0 && !lastError) {
+            showToast(files.length > 1 ? '已上传 ' + success + ' 张照片到「' + target.label + '」' : '已上传：' + target.label, 'success');
+          } else if (success > 0) {
+            showToast('成功 ' + success + ' 张，失败 ' + (files.length - success) + ' 张：' + lastError, 'error');
+          } else if (lastError) {
+            showToast('上传失败：' + lastError, 'error');
+          }
+        } finally {
+          uploading = false;
+          show($('uploadingOverlay'), false);
+          targetItem = null;
+          $('cameraInput').value = '';
+          $('galleryInput').value = '';
+        }
+      }
+
+      async function loadLibrary() {
+        try {
+          library = await api('/library');
+          $('serverLabel').textContent = location.host;
+          if (currentView === 'capture' && (library?.projects || []).some((entry) => entry.document?.id === selectedProjectId)) {
+            renderCaptureSelectors();
+            showCaptureView();
+          } else {
+            renderProjects();
+            showProjectsView();
+          }
+          showAppScreen();
+        } catch (error) {
+          if (error && error.auth) { showLoginScreen(); return; }
+          showToast('读取项目失败：' + (error instanceof Error ? error.message : String(error)), 'error');
+        }
+      }
+
+      async function checkAuth() {
+        try {
+          const status = await api('/auth/status');
+          if (!status.configured) {
+            showLoginScreen();
+            showLoginMessage('后端尚未初始化动态验证码登录，请先在 NAS 后台运行 ops/generate-code.sh。');
+            return;
+          }
+          if (status.authenticated) await loadLibrary();
+          else showLoginScreen();
+        } catch (error) {
+          showLoginScreen();
+          showLoginMessage(error instanceof Error ? error.message : '无法连接飞牛 NAS。');
+        }
+      }
+
+      $('loginForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        showLoginMessage('');
+        const code = $('code').value.trim();
+        if (!/^\d{6}$/.test(code)) { showLoginMessage('请输入 6 位数字动态验证码。'); return; }
+        const button = $('loginBtn');
+        button.disabled = true;
+        button.textContent = '验证中…';
+        try {
+          await api('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+          currentView = 'projects';
+          await loadLibrary();
+        } catch (error) {
+          showLoginMessage(error instanceof Error ? error.message : String(error));
+        } finally {
+          button.disabled = false;
+          button.textContent = '验证并连接';
+        }
+      });
+      $('code').addEventListener('input', () => { $('code').value = $('code').value.replace(/\D/g, '').slice(0, 6); });
+      $('projectCards').addEventListener('click', (event) => {
+        const row = event.target.closest('.system-row');
+        if (row && !row.disabled) openCapture(row.dataset.projectId);
+      });
+      $('categorySelect').addEventListener('change', (event) => {
+        selectedCategoryId = event.target.value;
+        selectedAssetId = '';
+        renderCaptureSelectors();
+      });
+      $('assetSelect').addEventListener('change', (event) => {
+        selectedAssetId = event.target.value;
+        renderItems();
+      });
+      $('backToProjects').addEventListener('click', () => {
+        renderProjects();
+        showProjectsView();
+      });
+      $('refreshBtn').addEventListener('click', () => { void loadLibrary(); });
+      $('logoutBtn').addEventListener('click', async () => {
+        try { await api('/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+        library = null;
+        selectedProjectId = '';
+        currentView = 'projects';
+        showLoginScreen();
+      });
+      $('cameraInput').addEventListener('change', (event) => {
+        const file = event.target.files && event.target.files[0];
+        if (file) openSelectedPreview([file]);
+        else { targetItem = null; event.target.value = ''; }
+      });
+      $('galleryInput').addEventListener('change', (event) => {
+        const files = event.target.files ? Array.from(event.target.files) : [];
+        if (files.length) openSelectedPreview(files);
+        else { targetItem = null; event.target.value = ''; }
+      });
+      $('previewClose').addEventListener('click', closePreview);
+      $('previewModal').addEventListener('click', (event) => { if (event.target === $('previewModal')) closePreview(); });
+      $('itemList').addEventListener('click', (event) => {
+        const thumbs = event.target.closest('.item-thumbs');
+        if (!thumbs) return;
+        const row = thumbs.closest('.item');
+        const item = (currentAsset()?.items || []).find((entry) => entry.id === row?.dataset.itemId);
+        if (item) openItemPreview(item);
+      });
+
+      void checkAuth();
+    })();
+  </script>
+</body>
+</html>

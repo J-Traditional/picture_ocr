@@ -1,0 +1,6 @@
+build/
+*.apk
+*.idsig
+*.keystore
+signing.properties
+picture-ocr-mobile-version.json

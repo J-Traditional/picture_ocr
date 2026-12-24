@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>动态验证码登录 · 证据采集平台 · 飞牛存储后端</title>
+  <style>
+    :root { color-scheme: light; --bg:#f1f3f7; --surface:#fff; --border:#e3e7ef; --text:#1c2230; --muted:#647084; --accent:#0d7c73; --accent-soft:#eef9f7; --accent-border:#b8e6e0; --danger:#c53030; --font-sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",-apple-system,BlinkMacSystemFont,sans-serif; --font-mono:"JetBrains Mono","Cascadia Mono","SFMono-Regular",Consolas,monospace; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; background-color:var(--bg); background-image:radial-gradient(rgba(15,23,42,0.048) 1px, transparent 1px); background-size:20px 20px; color:var(--text); font-family:var(--font-sans); }
+    .card { width:min(100%, 420px); background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:28px 26px 24px; box-shadow:0 8px 28px rgba(15,23,42,.08); }
+    .logo { width:52px; height:52px; margin-bottom:14px; }
+    h1 { margin:0; font-size:18px; letter-spacing:-.01em; }
+    .sub { margin:6px 0 20px; color:var(--muted); font-size:13px; line-height:1.65; }
+    label { display:block; font-size:13px; color:var(--muted); margin:12px 0 6px; }
+    input { width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:14px; background:#f6f8fb; color:var(--text); outline:none; font-family:inherit; }
+    input:focus { border-color:var(--accent); background:#fff; box-shadow:0 0 0 3px rgba(13,124,115,.1); }
+    input.code { text-align:center; font-family:var(--font-mono), var(--font-sans); font-size:26px; letter-spacing:.28em; padding:12px 10px 12px 18px; font-variant-numeric:tabular-nums; }
+    button { width:100%; margin-top:18px; padding:10px 14px; border:1px solid var(--accent-border); border-radius:10px; background:var(--accent); color:#fff; font-size:14px; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .error { margin-top:14px; padding:9px 12px; border-radius:10px; background:#fff5f5; border:1px solid #f5c6ca; color:var(--danger); font-size:13px; line-height:1.6; }
+    .hint { margin-top:16px; font-size:12px; color:var(--muted); line-height:1.75; }
+    .hint code { background:#f6f8fb; border:1px solid var(--border); border-radius:5px; padding:1px 5px; }
+  </style>
+</head>
+<body>
+  <form class="card" id="form">
+    <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" aria-hidden="true">
+      <rect x="6" y="6" width="116" height="116" rx="28" fill="#f3f6f9" stroke="#d8e1eb" stroke-width="2.5"/>
+      <rect x="34" y="25" width="66" height="60" rx="13" fill="#bde3dc" transform="rotate(8 67 55)"/>
+      <rect x="26" y="38" width="68" height="62" rx="13" fill="#ffffff" stroke="#8dc8bf" stroke-width="3"/>
+      <rect x="35" y="47" width="50" height="32" rx="7" fill="#4a9a92"/>
+      <path d="M35 72.5c8-6.5 16-8.5 24-4s16 2 26-5.5V72a7 7 0 0 1-7 7H42a7 7 0 0 1-7-6.5Z" fill="#a8ddd5" fill-opacity="0.88"/>
+      <circle cx="48" cy="57.5" r="4.2" fill="#eef9f7"/>
+      <rect x="36" y="86.5" width="22" height="4.5" rx="2.25" fill="#cde5e1"/>
+      <circle cx="80" cy="88.75" r="3" fill="#4a9a92"/>
+    </svg>
+    <h1>飞牛存储后端登录</h1>
+    <p class="sub">在 NAS 后台生成 6 位动态验证码，在此输入校验后连接。登录会话与主应用共享。</p>
+    <label for="code">动态验证码</label>
+    <input id="code" name="code" class="code" inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required autofocus />
+    <button id="submit" type="submit">验证并连接</button>
+    <div id="msg" class="error" hidden></div>
+    <p class="hint">登录后台后可在界面右上角查看实时动态验证码；也可以在飞牛 NAS 后台运行 <code>sudo bash ops/generate-code.sh</code> 获取当前验证码。验证码会定时自动更新（默认每 60 秒）。本页面仅监听本机端口 8093。</p>
+  </form>
+  <script>
+    (function () {
+      const form = document.getElementById('form');
+      const msg = document.getElementById('msg');
+      const submit = document.getElementById('submit');
+      const codeInput = document.getElementById('code');
+      function show(text) { msg.hidden = false; msg.textContent = text; }
+      fetch('/api/nas/auth/status', { cache: 'no-store' }).then((r) => r.json()).then((status) => {
+        if (status.authenticated) { location.href = '/admin/'; return; }
+        if (!status.configured) {
+          show('后端尚未初始化，请在 NAS 后台运行 ops/generate-code.sh 生成动态验证码。');
+          submit.disabled = true;
+        }
+      }).catch(() => { /* 让表单提交时报错 */ });
+      codeInput.addEventListener('input', () => {
+        codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+      });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        msg.hidden = true;
+        const code = codeInput.value.trim();
+        if (!/^\d{6}$/.test(code)) {
+          show('请输入 6 位数字动态验证码。');
+          return;
+        }
+        submit.disabled = true;
+        try {
+          const response = await fetch('/api/nas/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ code }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || ('登录失败（HTTP ' + response.status + '）'));
+          location.href = '/admin/';
+        } catch (error) {
+          show(error && error.message ? error.message : String(error));
+          codeInput.value = '';
+          submit.disabled = false;
+          codeInput.focus();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

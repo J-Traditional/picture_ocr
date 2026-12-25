@@ -205,5 +205,48 @@ export async function runLifecycleCases({ computer, phone, until, click, pass, u
     assert.equal(await phone.evaluate('window.uploadIds.length'), 4);
     assert.equal((await computer.evaluate('qa.images()')).ids.length, 4);
   });
+  await check('局域网大照片经后台线程缩放后入库', async () => {
+    await phone.evaluate(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 4096; canvas.height = 3072;
+      const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([jpeg, new Uint8Array(1048576)], 'large.jpg', {type:'image/jpeg'}));
+      const input = document.querySelector('input[type=file]');
+      input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles:true }));
+    })()`);
+    await until(computer, 'qa.images().then(v => v.count === 5)', '大照片入库');
+    assert.ok(await phone.evaluate(`performance.getEntriesByName('photo-worker').length > 0`));
+    assert.deepEqual(await phone.evaluate(`createImageBitmap(window.lastUploadBlob).then(image => {
+      const size = [image.width, image.height]; image.close(); return size;
+    })`), [1920, 1440]);
+  });
+  await check('多选中断后从原照片继续，不重复前一张', async () => {
+    await until(phone, '!document.querySelector("a[download]")', '单张完成');
+    assert.ok(await phone.evaluate('!!document.querySelector("input[type=file][multiple]")'));
+    await phone.evaluate(`(() => {
+      const transfer = new DataTransfer();
+      const canvas = document.createElement('canvas');
+      for(let i = 0; i < 3; i++) {
+        canvas.width = 100 + i;
+        const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
+        transfer.items.add(new File([bytes], i+'.png', {type:'image/png'}));
+      }
+      const input = document.querySelector('input[multiple]');
+      input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles:true }));
+    })()`);
+    await until(phone, 'qa.button("上传 3 张")', '批量预览');
+    await phone.evaluate(`document.querySelector('[aria-label="查看第 2 张"]').click()`);
+    await click(phone, '放大');
+    await click(phone, '关闭大图');
+    await phone.evaluate('window.statusOffline = true; window.lanFault = "lost"');
+    await click(phone, '上传 3 张');
+    await until(phone, 'qa.button("重新核对并重试") && !qa.button("重新核对并重试").disabled', '暂停');
+    await until(computer, 'qa.images().then(v => v.count === 6)', '只收到首张');
+    await phone.evaluate('window.statusOffline = false; window.lanFault = ""');
+    await click(phone, '重新核对并重试');
+    await until(computer, 'qa.images().then(v => v.count === 8)', '其余两张入库');
+    assert.equal(await phone.evaluate('window.uploadIds.length'), 8);
+  });
   if (failures.length) throw new Error(failures.join('\n'));
 }

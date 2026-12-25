@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>证据采集平台 · 飞牛存储后端</title>
+  <meta name="referrer" content="no-referrer" />
+  <title>证据采集平台 · 自托管镜像（只读）</title>
   <style>
     :root {
       color-scheme: light;
@@ -15,8 +16,8 @@
       --text: #1c2230;
       --text-2: #475266;
       --muted: #647084;
-      --muted-2: #8a94a6;
-      --accent: #0d7c73;
+      --muted-2: #5e6a7e;
+      --accent: #0b7068;
       --accent-2: #0d9488;
       --accent-soft: #eef9f7;
       --accent-border: #b8e6e0;
@@ -43,17 +44,10 @@
     .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .brand-mark { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
     .brand-mark svg { width: 100%; height: 100%; display: block; }
-    .brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand-title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .brand-sub { font-size: 12px; font-weight: 500; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); padding: 2px 8px; border-radius: 999px; }
     .brand-desc { margin-top: 3px; font-size: 12px; color: var(--muted-2); }
     .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); white-space: nowrap; }
-    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .code-live { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent); font-size: 12px; white-space: nowrap; }
-    .code-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); flex: 0 0 auto; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12); }
-    .code-live-label { color: #0b665f; font-weight: 600; }
-    .code-live-value { font-family: var(--font-mono), var(--font-sans); font-size: 16px; line-height: 1; letter-spacing: 0.14em; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-    .code-live-timer { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; min-width: 38px; text-align: right; }
-    .header-btn { padding: 6px 11px; font-size: 12px; background: #fff; border-color: var(--border); color: var(--muted); }
     .wrap { max-width: 1260px; margin: 0 auto; padding: 20px 24px 56px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
     .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); display: flex; align-items: center; gap: 12px; }
@@ -76,7 +70,7 @@
     .project-title-wrap { min-width: 0; flex: 1; }
     .project-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 700; letter-spacing: -0.01em; word-break: break-word; }
     .project-meta { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: var(--muted); line-height: 1.6; word-break: break-word; }
-    .code-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .code-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
     .inset { margin: 0 16px 12px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: #0b665f; border-radius: 12px; padding: 9px 12px; font-size: 12px; line-height: 1.7; }
     .card-meta-row { padding: 0 16px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted); white-space: nowrap; }
@@ -115,10 +109,21 @@
     .empty-state strong { display: block; color: var(--text); font-size: 16px; margin-bottom: 6px; }
     .error { background: #fff5f5; border: 1px solid #f5c6ca; color: var(--danger); border-radius: 12px; padding: 11px 14px; margin-bottom: 16px; font-size: 13px; }
     footer { margin-top: 28px; color: var(--muted-2); font-size: 12px; line-height: 1.8; text-align: center; }
-    footer code { background: rgba(255,255,255,.7); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
+    button, .search-wrap input, .system summary { min-height: 44px; }
+    .system-links { align-items: center; overflow-wrap: anywhere; }
+    .system-links, .system-sub, .image-info, .chip, .time { font-size: 12px; }
+    .system-links a, .image-actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .thumb:focus-visible, .system summary:focus-visible { outline-offset: -2px; }
+    .image-error { color: var(--danger); font-size: 12px; padding: 12px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
     @media (max-width: 640px) {
       .topbar-inner, .wrap { padding-left: 14px; padding-right: 14px; }
-      .cards { grid-template-columns: 1fr; }
+      .cards { grid-template-columns: minmax(0, 1fr); }
+      .search-wrap { min-width: 0; flex-basis: 150px; }
+      .search-wrap input { font-size: 16px; }
       .system-body { padding-left: 16px; }
       .image-card a.thumb { height: 140px; }
     }
@@ -142,25 +147,16 @@
           </svg>
         </span>
         <div>
-          <div class="brand-title">证据采集平台 <span class="brand-sub">飞牛存储后端</span></div>
-          <div class="brand-desc">按项目查看已同步到 NAS 的项目数据与截图原文件</div>
+          <h1 class="brand-title">证据采集平台 <span class="brand-sub">自托管镜像</span></h1>
+          <div class="brand-desc">按项目查看已同步的系统和截图原文件</div>
         </div>
       </div>
-      <div class="header-actions">
-        <span class="code-live" id="codeBadge" title="当前动态验证码，会自动定时更新">
-          <span class="code-live-dot" aria-hidden="true"></span>
-          <span class="code-live-label">动态验证码</span>
-          <strong class="code-live-value" id="liveCode">------</strong>
-          <span class="code-live-timer" id="codeTimer">--s</span>
-        </span>
-        <span class="badge">● 仅本机访问 · 只读</span>
-        <button id="logout" class="header-btn" type="button">退出登录</button>
-      </div>
+      <span class="badge">只读</span>
     </div>
   </header>
 
   <main class="wrap">
-    <div id="error" class="error" hidden></div>
+    <div id="error" class="error" role="alert" hidden></div>
     <section class="stats" aria-label="存储统计">
       <div class="stat">
         <span class="stat-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
@@ -183,16 +179,16 @@
     <div class="toolbar">
       <div class="search-wrap">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="search" type="search" placeholder="搜索项目名称、编号、单位、系统或图片…" />
+        <input id="search" type="search" aria-label="搜索项目、编号、单位、系统或图片" placeholder="搜索项目、编号、单位、系统或图片…" disabled />
       </div>
       <button id="refresh" type="button">刷新</button>
-      <span class="updated" id="updated"></span>
+      <span class="updated" role="status" id="updated"></span>
     </div>
 
     <section id="projects" class="cards" aria-live="polite"></section>
 
     <footer>
-      本页面由 <code>picture-ocr-nas</code> 直接提供，仅监听本机回环与本机容器网桥，不经过公网映射。只读展示；数据修改请在“证据采集平台”中操作。
+      此页只读，统计仅包含当前镜像。本机删除不会联动删除服务器上的旧文件，实际磁盘占用可能更高。
     </footer>
   </main>
 </div>
@@ -214,6 +210,8 @@
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false });
   };
+  const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
+  const validImage = (image) => validId(image?.imageId) && typeof image.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(image.sha256);
   const imageMeta = (doc) => {
     const map = new Map();
     for (const asset of doc.assets || []) {
@@ -274,7 +272,8 @@
     if (query && !searchText.includes(query)) return '';
     const imageHtml = images.length ? images.map((image) => {
       const ref = refs.get(image.imageId) || {};
-      const url = `/api/nas/projects/${encodeURIComponent(doc.id)}/images/${encodeURIComponent(image.imageId)}`;
+      if (!validImage(image)) return '<div class="image-error">截图标识或摘要无效，无法查看原文件。</div>';
+      const url = `/api/nas/projects/${encodeURIComponent(doc.id)}/images/${encodeURIComponent(image.imageId)}?sha256=${encodeURIComponent(image.sha256)}`;
       const fileName = ref.fileName || image.imageId;
       return `<div class="image-card">
         <a class="thumb" href="${url}" target="_blank" rel="noopener"><img loading="lazy" src="${url}" alt="${esc(fileName)}" /></a>
@@ -289,7 +288,7 @@
           </div>
         </div>
       </div>`;
-    }).join('') : '<div class="empty-inline" style="grid-column:1/-1">该检查项暂无截图文件</div>';
+    }).join('') : '<div class="empty-inline" style="grid-column:1/-1">该系统暂无截图文件</div>';
 
     return `<details class="system" open>
       <summary>
@@ -297,7 +296,7 @@
         <div class="system-main">
           <span class="system-name">${esc(meta.systemName || meta.projectName || doc.id)}</span>
           <div class="system-sub">
-            <span>${countAssets(doc)} 项资产 · ${countItems(doc)} 个检查项</span>
+            <span>${esc(countAssets(doc))} 项资产 · ${esc(countItems(doc))} 个检查项</span>
             <span>${images.length} 张截图 · ${fmtBytes(totalSize)}</span>
             ${doc.archive ? '<span style="color:#b45309">已归档</span>' : ''}
             <span>更新于 ${esc(fmtTime(doc.updatedAt))}</span>
@@ -334,7 +333,6 @@
     const projectSearch = [title, projectCode, unitName, reportDate, docIdList(systems)].join(' ').toLowerCase();
     const renderedSystems = systems.map((s) => renderSystem(s, query && !projectSearch.includes(query) ? query : '')).filter(Boolean);
     if (query && !projectSearch.includes(query) && renderedSystems.length === 0) return '';
-    if (systems.length === 0 && query) return '';
     const systemHtml = renderedSystems.length
       ? renderedSystems.join('')
       : '<div style="padding:16px"><div class="empty-inline">该项目暂无系统数据</div></div>';
@@ -384,77 +382,48 @@
     $('statImages').textContent = String(totalImages);
     $('statSize').textContent = fmtBytes(totalSize);
     $('statGroups').textContent = String(groups.length);
-    $('projects').innerHTML = html || '<div class="empty-state" style="grid-column:1/-1"><strong>暂无项目数据</strong>在“证据采集平台”中保存项目或上传截图后，这里会自动出现。</div>';
-    $('updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    $('projects').innerHTML = html || (query
+      ? '<div class="empty-state" style="grid-column:1/-1"><strong>没有匹配的项目</strong>请更换关键词或清空搜索框。</div>'
+      : '<div class="empty-state" style="grid-column:1/-1"><strong>暂无项目数据</strong>在存储设置中启用自托管镜像并同步后，刷新此页查看。</div>');
   }
 
   async function load() {
     $('error').hidden = true;
     $('refresh').disabled = true;
+    $('search').disabled = true;
+    $('updated').textContent = '正在读取自托管镜像…';
     try {
-      const response = await fetch('/api/nas/library', { cache: 'no-store' });
-      if (response.status === 401) { location.href = '/admin/login'; return; }
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      library = await response.json();
+      const response = await fetch('/api/nas/library', { cache: 'no-store', credentials: 'same-origin', redirect: 'error' });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!Array.isArray(data?.projects) || !Array.isArray(data.groups) || data.ok === false ||
+          !data.projects.every(entry => validId(entry?.document?.id) && Array.isArray(entry.images))) throw new Error();
+      library = data;
       render();
-    } catch (error) {
+      $('search').disabled = false;
+      $('updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    } catch {
+      library = null;
+      $('projects').textContent = '';
+      $('updated').textContent = '';
+      for (const id of ['statProjects', 'statImages', 'statSize', 'statGroups']) $(id).textContent = '-';
       $('error').hidden = false;
-      $('error').textContent = '读取飞牛存储失败：' + (error && error.message ? error.message : error);
+      $('error').textContent = '读取自托管镜像失败，请检查只读授权、服务连接和镜像完整性后刷新。';
     } finally {
       $('refresh').disabled = false;
     }
   }
 
+  $('projects').addEventListener('error', event => {
+    if (!(event.target instanceof HTMLImageElement)) return;
+    const thumb = event.target.closest('.thumb');
+    if (!thumb) return;
+    thumb.removeAttribute('href');
+    thumb.classList.add('image-error');
+    thumb.textContent = '截图加载失败，请刷新后重试。';
+  }, true);
   $('refresh').addEventListener('click', load);
   $('search').addEventListener('input', render);
-
-  const liveCodeEl = $('liveCode');
-  const codeTimerEl = $('codeTimer');
-  let codeExpiresAtMs = 0;
-  let serverClockOffset = 0;
-  let codeLoading = false;
-  let codeRetryAt = 0;
-  let codeFailures = 0;
-
-  function updateCodeCountdown() {
-    if (!codeExpiresAtMs) return;
-    const remaining = Math.max(0, Math.ceil((codeExpiresAtMs - (Date.now() + serverClockOffset)) / 1000));
-    codeTimerEl.textContent = remaining + 's';
-    if (remaining <= 0 && !codeLoading && Date.now() >= codeRetryAt) {
-      codeRetryAt = Date.now() + 2000;
-      void loadLiveCode();
-    }
-  }
-
-  async function loadLiveCode() {
-    if (codeLoading) return;
-    codeLoading = true;
-    try {
-      const response = await fetch('/api/nas/auth/current-code', { cache: 'no-store', credentials: 'same-origin' });
-      if (response.status === 401) { location.href = '/admin/login'; return; }
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const data = await response.json();
-      if (typeof data.code === 'string') liveCodeEl.textContent = data.code;
-      if (Number.isFinite(Number(data.expiresAt))) codeExpiresAtMs = Number(data.expiresAt) * 1000;
-      if (Number.isFinite(Number(data.serverNow))) serverClockOffset = Number(data.serverNow) * 1000 - Date.now();
-      codeFailures = 0;
-      updateCodeCountdown();
-    } catch (error) {
-      codeFailures += 1;
-      if (codeFailures === 1) liveCodeEl.textContent = '------';
-      codeTimerEl.textContent = '获取失败';
-    } finally {
-      codeLoading = false;
-    }
-  }
-
-  window.setInterval(updateCodeCountdown, 1000);
-  loadLiveCode();
-
-  $('logout').addEventListener('click', async () => {
-    try { await fetch('/api/nas/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch { /* ignore */ }
-    location.href = '/admin/login';
-  });
   load();
 })();
 </script>

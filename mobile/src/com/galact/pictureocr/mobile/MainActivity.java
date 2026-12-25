@@ -42,7 +42,7 @@ import java.util.List;
 public class MainActivity extends Activity {
     static final String PREFS = "picture_ocr_mobile";
     static final String KEY_SERVER = "server_url";
-    static final String DEFAULT_SERVER = "https://nas.example.com:8787";
+    static final String DEFAULT_SERVER = "";
     private static final int REQUEST_FILE_CHOOSER = 1001;
     private static final int REQUEST_NOTIFICATIONS = 1002;
 
@@ -57,6 +57,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        final boolean lan = this instanceof LanActivity;
+        final String pairing = lan ? LanPairing.parse(getIntent().getDataString()) : null;
+        if (lan && pairing == null) {
+            Toast.makeText(this, "连接无效，请重新扫描电脑上的采集二维码", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+        final String authority = lan ? Uri.parse(pairing).getAuthority() : null;
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
@@ -95,21 +103,22 @@ public class MainActivity extends Activity {
         bar.setBackgroundColor(Color.WHITE);
 
         TextView title = new TextView(this);
-        title.setText("证据采集 · 手机端");
+        title.setText(lan ? "局域网采集" : "证据采集 · 手机端");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTextColor(Color.parseColor("#1c2230"));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button settings = new Button(this);
-        settings.setText("设置");
+        settings.setText(lan ? "退出采集" : "设置");
         settings.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         settings.setAllCaps(false);
-        settings.setOnClickListener(v -> showServerDialog());
+        settings.setOnClickListener(v -> { if (lan) confirmExit(); else showServerDialog(); });
         bar.addView(settings, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
         nativeBar = bar;
 
         Button refresh = new Button(this);
+        if (lan) refresh.setVisibility(View.GONE);
         refresh.setText("刷新");
         refresh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         refresh.setAllCaps(false);
@@ -128,7 +137,11 @@ public class MainActivity extends Activity {
         ws.setLoadWithOverviewMode(true);
         ws.setSupportZoom(false);
         ws.setAllowFileAccess(false);
-        ws.setAllowContentAccess(true);
+        ws.setAllowContentAccess(!lan);
+        if (lan) {
+            ws.setUserAgentString(ws.getUserAgentString() + " PictureOCR-LAN");
+            ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        }
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -136,8 +149,16 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (!lan || ("http".equals(uri.getScheme()) && authority.equals(uri.getEncodedAuthority()))) return null;
+                return new android.webkit.WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null, new java.io.ByteArrayInputStream(new byte[0]));
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                if (lan) return !pairing.equals(uri.toString());
                 String scheme = uri.getScheme();
                 if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return true;
                 String host = uri.getHost();
@@ -181,6 +202,16 @@ public class MainActivity extends Activity {
         });
 
         root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (lan) {
+            setContentView(root);
+            root.requestApplyInsets();
+            new AlertDialog.Builder(this).setTitle("连接电脑采集")
+                    .setMessage("电脑地址：" + authority + "\n请核对地址，仅在可信的 Wi-Fi 或热点中连接。照片将通过局域网明文发送到这台电脑。")
+                    .setNegativeButton("取消", (dialog, which) -> finish())
+                    .setOnCancelListener(dialog -> finish())
+                    .setPositiveButton("连接", (dialog, which) -> webView.loadUrl(pairing)).show();
+            return;
+        }
         webView.addJavascriptInterface(new Object() {
             @JavascriptInterface
             public void ready() {
@@ -212,8 +243,8 @@ public class MainActivity extends Activity {
 
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         String server = normalizeServer(prefs.getString(KEY_SERVER, DEFAULT_SERVER));
-        if (server.isEmpty()) server = DEFAULT_SERVER;
-        loadServer(server);
+        if (server.isEmpty()) showServerDialog();
+        else loadServer(server);
         requestNotificationPermissionIfNeeded();
         UpdateChecker.schedulePeriodicJob(this);
         if (getIntent() != null && getIntent().getBooleanExtra("check_update", false)) {
@@ -253,7 +284,7 @@ public class MainActivity extends Activity {
     static String normalizeServer(String value) {
         if (value == null) return "";
         String trimmed = value.trim();
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return "";
+        if (!trimmed.startsWith("https://") || Uri.parse(trimmed).getHost() == null) return "";
         while (trimmed.endsWith("/")) trimmed = trimmed.substring(0, trimmed.length() - 1);
         return trimmed;
     }
@@ -271,21 +302,22 @@ public class MainActivity extends Activity {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("例如 https://nas.example.com:8787 或 http://192.168.1.10:8092");
+        input.setHint("例如 https://nas.example.com");
         input.setText(prefs.getString(KEY_SERVER, DEFAULT_SERVER));
         int pad = dp(20);
         LinearLayout box = new LinearLayout(this);
         box.setPadding(pad, dp(8), pad, 0);
         box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         new AlertDialog.Builder(this)
-                .setTitle("飞牛 NAS 地址")
+                .setTitle("自托管服务地址")
+                .setMessage("直接连接电脑：用手机系统相机扫描电脑上的采集二维码，在浏览器中点“用 APP 采集”。无需填写服务器地址。")
                 .setView(box)
                 .setNeutralButton("检查更新", (dialog, which) -> requestUpdateCheck(true))
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存并连接", (dialog, which) -> {
                     String server = normalizeServer(input.getText().toString());
                     if (server.isEmpty()) {
-                        Toast.makeText(this, "请输入以 http:// 或 https:// 开头的地址", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "请输入有效的 HTTPS 地址", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     loadServer(server);
@@ -371,8 +403,15 @@ public class MainActivity extends Activity {
         finishFileChooser(results.isEmpty() ? null : results.toArray(new Uri[0]));
     }
 
+    private void confirmExit() {
+        new AlertDialog.Builder(this).setTitle("退出局域网采集？")
+                .setMessage("未上传或尚未确认的照片不会保留在此页面。请先核对电脑上的照片。")
+                .setNegativeButton("继续采集", null).setPositiveButton("退出", (dialog, which) -> finish()).show();
+    }
+
     @Override
     public void onBackPressed() {
+        if (this instanceof LanActivity) { confirmExit(); return; }
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
@@ -391,6 +430,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        if (this instanceof LanActivity) return;
         UpdateChecker.tryPendingInstall(this);
         requestUpdateCheck(false);
     }

@@ -11,7 +11,7 @@ services:
     depends_on:
       - nas-api
     ports:
-      - "${PICTURE_OCR_PORT:-8092}:8080"
+      - "127.0.0.1:${PICTURE_OCR_PORT:-8092}:8080"
     mem_limit: 128m
     cpus: 0.5
     security_opt:
@@ -31,21 +31,13 @@ services:
       NAS_DATA_DIR: /data
       NAS_HOST: 0.0.0.0
       NAS_PORT: "8787"
-      NAS_ADMIN_HTML: /app/nas_admin.html
-      NAS_ADMIN_LOGIN_HTML: /app/nas_admin_login.html
-      NAS_AUTH_FILE: /data/.auth.json
-      NAS_CODE_PERIOD_SECONDS: "${PICTURE_OCR_CODE_PERIOD:-60}"
-      NAS_COOKIE_SECURE: "${NAS_COOKIE_SECURE:-0}"
+      NAS_MOBILE: "${NAS_MOBILE:-0}"
+      NAS_WRITE_PASSWORD: "${NAS_WRITE_PASSWORD:?请设置 NAS_WRITE_PASSWORD}"
+      NAS_READ_PASSWORD: "${NAS_READ_PASSWORD:?请设置 NAS_READ_PASSWORD}"
       TZ: Asia/Shanghai
-    ports:
-      - "127.0.0.1:${PICTURE_OCR_ADMIN_PORT:-8093}:8787"
-      # 可选：额外绑定本机 Docker 网桥地址，便于同宿主机的容器访问管理页；
-      # 默认仅回环地址，不会暴露到局域网或公网
-      - "${PICTURE_OCR_ADMIN_BRIDGE_IP:-172.18.0.1}:${PICTURE_OCR_ADMIN_PORT:-8093}:8787"
     volumes:
       - ./nas_server.py:/app/nas_server.py:ro
       - ./nas_admin.html:/app/nas_admin.html:ro
-      - ./nas_admin_login.html:/app/nas_admin_login.html:ro
       - "${PICTURE_OCR_DATA_DIR:-./data}:/data"
     expose:
       - "8787"

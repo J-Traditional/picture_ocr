@@ -1,6 +1,32 @@
-import { compressImageBlob } from './imageCompression';
-import { isRecord, requestJson, withDeadline } from './asyncDeadline';
+import { compressImageBlob, DEFAULT_COMPRESS_OPTIONS } from './imageCompression';
+import { abortable, isRecord, requestJson, withDeadline } from './asyncDeadline';
 import type { LanCollectorSnapshot } from './lanBridge';
+
+async function prepareLanPhoto(file: File, signal: AbortSignal) {
+  const { maxEdge, quality, skipBelowBytes, minSaveBytes } = DEFAULT_COMPRESS_OPTIONS;
+  if (file.type === 'image/jpeg' && file.size >= skipBelowBytes && typeof Worker !== 'undefined') {
+    let worker: Worker | undefined;
+    try {
+      const start = performance.now();
+      const encoder = worker = new Worker('/mobile-photo-worker.js');
+      const result = await withDeadline(child => abortable(new Promise<Blob | null>(resolve => {
+        encoder.onmessage = e => resolve(e.data);
+        encoder.onerror = encoder.onmessageerror = () => resolve(null);
+        encoder.postMessage({ file, limit: maxEdge, quality, preserveSizedJpeg: true });
+      }), child), 5000, signal);
+      if (result instanceof Blob && result.type === 'image/jpeg' && result.size > 0) {
+        performance.measure('photo-worker', { start });
+        return file.size - result.size >= minSaveBytes
+          ? { blob: result, changed: true } : { blob: file, changed: false };
+      }
+    } catch {
+      if (signal.aborted) throw signal.reason;
+    } finally {
+      worker?.terminate();
+    }
+  }
+  return compressImageBlob(file, undefined, signal);
+}
 
 export type UploadPhase = 'processing' | 'uploading' | 'waiting' | 'unconfirmed' | 'failed' | 'expired';
 export interface PendingUpload {
@@ -88,7 +114,7 @@ export async function synchronizeUpload(job: PendingUpload, phase: (value: Uploa
     if (!job.original.type.startsWith('image/') || job.original.size > 10 * 1024 * 1024) throw new UploadError('请选择不超过 10MB 的图片。当前原文件仍可保存。', 'failed');
     if (!job.blob) {
       phase('processing');
-      const compressed = await compressImageBlob(job.original, undefined, signal);
+      const compressed = await prepareLanPhoto(job.original, signal);
       if (signal.aborted) throw signal.reason;
       job.blob = compressed.blob;
       job.fileName = compressed.changed ? `${job.original.name.replace(/\.[^.]+$/, '')}.jpg` : job.original.name;

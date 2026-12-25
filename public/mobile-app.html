@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#f3f6f9" />
   <title>证据采集 · 手机端</title>
   <style>
@@ -126,6 +126,14 @@
     .preview-empty { grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--muted-2); font-size: 13px; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
     .modal-actions .primary { width: auto; margin-top: 0; padding: 10px 16px; font-size: 13px; }
+    .preview-thumb { padding: 0; width: 100%; cursor: zoom-in; }
+    #photoViewer { margin: 0; border: 0; padding: 0; width: 100%; max-width: none; height: 100%; max-height: none; background: #101317; color: white; }
+    #photoViewer[open] { display: flex; flex-direction: column; }
+    #photoViewer header { display: flex; align-items: center; gap: 8px; padding: max(4px, env(safe-area-inset-top)) 12px 4px; }
+    #photoViewer button { min-height: 44px; padding: 0 12px; background: transparent; color: inherit; font-size: 15px; }
+    #photoZoom { margin-left: auto; }
+    #photoStage { flex: 1; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+    #photoStage img { display: block; object-fit: contain; width: 100%; height: 100%; }
   </style>
 </head>
 <body>
@@ -134,12 +142,12 @@
       <form id="loginForm" class="login-card">
         <div class="logo"><img src="./icons/icon-192.png" alt="" /></div>
         <h1>证据采集 · 手机端</h1>
-        <p class="sub">连接飞牛 NAS 后采集照片，照片会直接保存到飞牛对应的项目检查项中。</p>
+        <p class="sub">登录后拍照或选图，照片会直接保存到服务器上对应的检查项中。</p>
         <label class="label" for="code">动态验证码</label>
         <input id="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required />
         <button id="loginBtn" class="primary" type="submit">验证并连接</button>
         <div id="loginMsg" class="msg hidden"></div>
-        <p class="hint">动态验证码可在飞牛管理后台右上角查看，或在 NAS 上运行 <code>sudo bash ops/generate-code.sh</code> 获取。验证码每 60 秒自动更新。</p>
+        <p class="hint">请向服务器管理员获取 6 位动态验证码，每 60 秒更新一次。</p>
       </form>
     </div>
   </div>
@@ -150,7 +158,7 @@
         <div class="logo"><img src="./icons/icon-192.png" alt="" /></div>
         <div class="topbar-title">
           <strong>证据采集 · 手机端</strong>
-          <span id="serverLabel">飞牛 NAS</span>
+          <span id="serverLabel">自托管服务</span>
         </div>
         <button id="settingsBtn" class="ghost hidden" type="button">设置</button>
         <button id="refreshBtn" class="ghost" type="button">刷新</button>
@@ -161,7 +169,7 @@
       <section id="projectsView">
         <div id="summaryStrip" class="summary-strip"></div>
         <div id="projectCards" class="card-list"></div>
-        <div id="projectsEmpty" class="empty hidden">暂无项目数据，请先在电脑端同步项目到飞牛。</div>
+        <div id="projectsEmpty" class="empty hidden">暂无项目，请先从电脑 Web 端同步项目到服务器。</div>
       </section>
 
       <section id="captureView" class="hidden">
@@ -204,6 +212,10 @@
     </div>
   </div>
 
+  <dialog id="photoViewer" aria-label="查看大图">
+    <header><span id="photoIndex"></span><button id="photoZoom" type="button">放大</button><button id="photoClose" type="button">关闭</button></header>
+    <div id="photoStage"><img id="photoFull" alt="照片加载失败，请关闭后重试" /></div>
+  </dialog>
   <script>
     (function () {
       const API = '/api/nas';
@@ -461,9 +473,13 @@
       }
 
       function imageUrl(projectId, imageId) {
-        return API + '/projects/' + encodeURIComponent(projectId) + '/images/' + encodeURIComponent(imageId);
+        return API + '/mobile/projects/' + encodeURIComponent(projectId) + '/images/' + encodeURIComponent(imageId);
       }
+      let previewJob;
       function closePreview() {
+        previewJob?.abort();
+        previewJob = null;
+        $('photoViewer').close();
         if (previewMode === 'pending') {
           for (const url of previewObjectUrls) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }
           previewObjectUrls = [];
@@ -483,7 +499,7 @@
         previewObjectUrls = [];
         $('previewTitle').textContent = (item.label || item.id) + ' · ' + images.length + ' 张照片';
         $('previewGrid').innerHTML = images.length
-          ? images.map((im) => '<div class="preview-thumb"><img loading="lazy" src="' + imageUrl(selectedProjectId, im.id) + '" alt="' + escapeHtml(im.fileName || im.id) + '" /></div>').join('')
+          ? images.map((im) => '<button type="button" class="preview-thumb"><img loading="lazy" src="' + imageUrl(selectedProjectId, im.id) + '" alt="' + escapeHtml(im.fileName || im.id) + '" /></button>').join('')
           : '<div class="preview-empty">暂无照片</div>';
         $('previewActions').innerHTML = '';
         $('previewModal').classList.remove('hidden');
@@ -497,14 +513,17 @@
         previewObjectUrls = files.map((file) => URL.createObjectURL(file));
         previewMode = 'pending';
         $('previewTitle').textContent = '待上传 ' + files.length + ' 张照片 → ' + target.label;
-        $('previewGrid').innerHTML = files.map((file, index) => '<div class="preview-thumb"><img src="' + previewObjectUrls[index] + '" alt="' + escapeHtml(file.name || '') + '" /></div>').join('');
+        $('previewGrid').innerHTML = files.map((file, index) => '<button type="button" class="preview-thumb"><img src="' + previewObjectUrls[index] + '" alt="' + escapeHtml(file.name || '查看大图') + '" /></button>').join('');
         $('previewActions').innerHTML = '<button id="previewCancel" class="ghost" type="button">取消</button><button id="previewUpload" class="primary" type="button">上传 ' + files.length + ' 张</button>';
         $('previewModal').classList.remove('hidden');
         $('previewCancel').addEventListener('click', closePreview);
+        // 仅预处理首张；用户确认前不发起上传。
+        previewJob = new AbortController();
+        const first = prepareImage(files[0], previewJob.signal).catch(error => ({ error }));
         $('previewUpload').addEventListener('click', () => {
-          const uploadFiles = files.slice();
+          previewJob = null;
           closePreview();
-          void startUploadFiles(uploadFiles, target);
+          void startUploadFiles(files, target, first);
         });
       }
 
@@ -592,7 +611,34 @@
       function canvasToBlob(canvas, quality) {
         return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
       }
-      async function prepareImage(file) {
+      const photoOptions = { limit: 1920, quality: 0.82 };
+      async function compressJpeg(file, signal) {
+        if (!window.Worker || !window.OffscreenCanvas) return null;
+        let worker, timer, cancel;
+        const start = performance.now();
+        try {
+          worker = new Worker('./mobile-photo-worker.js');
+          const result = await new Promise(resolve => {
+            cancel = () => resolve(null);
+            signal?.addEventListener('abort', cancel, { once: true });
+            timer = setTimeout(cancel, 15000);
+            worker.onerror = worker.onmessageerror = cancel;
+            worker.onmessage = event => resolve(event.data);
+            worker.postMessage({ file, ...photoOptions });
+          });
+          if (!(result instanceof Blob) || !result.size) return null;
+          performance.clearMeasures('photo-worker');
+          performance.measure('photo-worker', { start });
+          return result;
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', cancel);
+          worker?.terminate();
+        }
+      }
+      async function prepareImage(file, signal) {
         if (!file) throw new Error('没有选择图片');
         const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
         const sniffed = sniffMime(bytes);
@@ -601,14 +647,24 @@
         let blob = file;
         let mime = originalMime;
         let fileName = file.name || ('photo-' + Date.now() + '.jpg');
+        if (signal?.aborted) return;
+        if (sniffed === 'image/jpeg') {
+          const encoded = await compressJpeg(file, signal);
+          if (signal?.aborted) return;
+          if (encoded) {
+            if (encoded.size < file.size) return { blob: encoded, mime, fileName: fileName.replace(/\.[^.]+$/, '') + '.jpg' };
+            return { blob, mime, fileName };
+          }
+        }
         let needCompress = !supported.includes(originalMime) || file.size > 1024 * 1024;
         let img = null;
         try { img = await loadImage(file); } catch { img = null; }
-        if (img && Math.max(img.naturalWidth, img.naturalHeight) > 1920) needCompress = true;
+        if (signal?.aborted) return;
+        if (img && Math.max(img.naturalWidth, img.naturalHeight) > photoOptions.limit) needCompress = true;
         if (needCompress) {
           if (!img) throw new Error('不支持的图片格式，且无法转换');
           const longest = Math.max(img.naturalWidth, img.naturalHeight);
-          const scale = longest > 1920 ? 1920 / longest : 1;
+          const scale = Math.min(1, photoOptions.limit / longest);
           const width = Math.max(1, Math.round(img.naturalWidth * scale));
           const height = Math.max(1, Math.round(img.naturalHeight * scale));
           const canvas = document.createElement('canvas');
@@ -617,7 +673,7 @@
           const ctx = canvas.getContext('2d');
           if (!ctx) throw new Error('无法处理图片');
           ctx.drawImage(img, 0, 0, width, height);
-          const compressed = await canvasToBlob(canvas, 0.82);
+          const compressed = await canvasToBlob(canvas, photoOptions.quality);
           if (compressed && (compressed.size < file.size || !supported.includes(originalMime))) {
             blob = compressed;
             mime = 'image/jpeg';
@@ -632,8 +688,9 @@
         return 'mob-' + Date.now() + '-' + random;
       }
 
-      async function uploadOneFile(target, file) {
-        const prepared = await prepareImage(file);
+      async function uploadOneFile(target, file, job) {
+        const prepared = await (job || prepareImage(file));
+        if (prepared.error) throw prepared.error;
         const imageId = makeImageId();
         const params = new URLSearchParams({ assetId: target.assetId, itemId: target.itemId, imageId });
         const response = await fetch(API + '/mobile/projects/' + encodeURIComponent(target.projectId) + '/images?' + params.toString(), {
@@ -645,27 +702,37 @@
             'X-Evidence-Mobile': '1',
           },
           body: prepared.blob,
-        });
-        let data = {};
-        try { data = await response.json(); } catch { data = {}; }
-        if (response.status === 401) {
+        }).catch(() => null);
+        const data = response ? await response.json().catch(() => null) : null;
+        if (response?.status === 401) {
           const error = new Error('登录已过期，请重新输入动态验证码。');
           error.auth = true;
           throw error;
         }
-        if (!response.ok) throw new Error(data.error || data.message || ('上传失败（HTTP ' + response.status + '）'));
+        if (response && !response.ok && response.status < 500) {
+          throw new Error(data?.error || data?.message || ('上传失败（HTTP ' + response.status + '）'));
+        }
+        let ref = response?.ok && data?.ok && data.image?.id === imageId ? data.image : null;
+        if (!ref) {
+          // 回执可能在落盘后丢失。按本次标识和归属只读核对，不重新发送照片。
+          const remote = await api('/mobile/library').catch(() => null);
+          ref = remote?.projects?.find(p => p.document.id === target.projectId)?.document.assets
+            ?.find(a => a.id === target.assetId)?.items?.find(i => i.id === target.itemId)
+            ?.images?.find(image => image.id === imageId);
+          if (!ref) throw new Error('未收到保存确认，请恢复连接后刷新核对，再补传缺少的照片。');
+        }
         const doc = currentDoc();
         if (doc) {
           const asset = (doc.assets || []).find((a) => a.id === target.assetId);
           const item = asset?.items?.find((i) => i.id === target.itemId);
           if (item) {
             item.images = item.images || [];
-            item.images.push({ id: imageId, fileName: prepared.fileName, caption: '', uploadedAt: data.image?.uploadedAt || new Date().toISOString() });
+            item.images.push(ref);
           }
         }
       }
 
-      async function startUploadFiles(files, target) {
+      async function startUploadFiles(files, target, first) {
         if (!files.length) return;
         uploading = true;
         show($('uploadingOverlay'), true);
@@ -674,16 +741,18 @@
         try {
           for (let index = 0; index < files.length; index += 1) {
             $('uploadingText').textContent = files.length > 1
-              ? '正在上传第 ' + (index + 1) + '/' + files.length + ' 张照片到飞牛…'
-              : '正在上传照片到飞牛…';
+              ? '正在上传第 ' + (index + 1) + '/' + files.length + ' 张照片到服务器…'
+              : '正在上传照片到服务器…';
             try {
-              await uploadOneFile(target, files[index]);
+              await uploadOneFile(target, files[index], index === 0 ? first : null);
               success += 1;
             } catch (error) {
               if (error && error.auth) {
                 showLoginScreen();
-                showLoginMessage(error.message);
-                break;
+                lastError = `登录已过期。已确认 ${success}/${files.length} 张，请重新登录后核对剩余照片。`;
+                showLoginMessage(lastError);
+                showToast(lastError, 'error');
+                return;
               }
               lastError = error instanceof Error ? error.message : String(error);
             }
@@ -692,9 +761,9 @@
           if (success > 0 && !lastError) {
             showToast(files.length > 1 ? '已上传 ' + success + ' 张照片到「' + target.label + '」' : '已上传：' + target.label, 'success');
           } else if (success > 0) {
-            showToast('成功 ' + success + ' 张，失败 ' + (files.length - success) + ' 张：' + lastError, 'error');
+            showToast(`已确认 ${success}/${files.length} 张，剩余照片待核对：${lastError}`, 'error');
           } else if (lastError) {
-            showToast('上传失败：' + lastError, 'error');
+            showToast(lastError, 'error');
           }
         } finally {
           uploading = false;
@@ -707,7 +776,7 @@
 
       async function loadLibrary() {
         try {
-          library = await api('/library');
+          library = await api('/mobile/library');
           $('serverLabel').textContent = location.host;
           if (currentView === 'capture' && (library?.projects || []).some((entry) => entry.document?.id === selectedProjectId)) {
             renderCaptureSelectors();
@@ -728,14 +797,14 @@
           const status = await api('/auth/status');
           if (!status.configured) {
             showLoginScreen();
-            showLoginMessage('后端尚未初始化动态验证码登录，请先在 NAS 后台运行 ops/generate-code.sh。');
+            showLoginMessage('请联系管理员启用手机采集。');
             return;
           }
           if (status.authenticated) await loadLibrary();
           else showLoginScreen();
         } catch (error) {
           showLoginScreen();
-          showLoginMessage(error instanceof Error ? error.message : '无法连接飞牛 NAS。');
+          showLoginMessage(error instanceof Error ? error.message : '无法连接自托管服务。');
         }
       }
 
@@ -778,7 +847,7 @@
       });
       $('refreshBtn').addEventListener('click', () => { void loadLibrary(); });
       $('logoutBtn').addEventListener('click', async () => {
-        try { await api('/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+        try { await api('/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' } }); } catch { /* ignore */ }
         library = null;
         selectedProjectId = '';
         currentView = 'projects';
@@ -794,6 +863,42 @@
         if (files.length) openSelectedPreview(files);
         else { targetItem = null; event.target.value = ''; }
       });
+      const viewer = $('photoViewer'), stage = $('photoStage'), full = $('photoFull');
+      let zoom = 1, pinch = null;
+      function setZoom(value, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
+        const next = Math.max(1, Math.min(8, value));
+        const left = (stage.scrollLeft + x) * next / zoom - x;
+        const top = (stage.scrollTop + y) * next / zoom - y;
+        zoom = next;
+        full.style.width = full.style.height = `${zoom * 100}%`;
+        stage.scrollTo(left, top);
+        $('photoZoom').textContent = zoom > 1 ? '还原' : '放大';
+      }
+      function distance([a, b]) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+      stage.addEventListener('touchstart', e => {
+        if (e.touches.length === 2) pinch = { distance: distance(e.touches), zoom };
+      });
+      stage.addEventListener('touchmove', e => {
+        if (!pinch?.distance || e.touches.length !== 2) return;
+        e.preventDefault();
+        const [a, b] = e.touches, rect = stage.getBoundingClientRect();
+        setZoom(pinch.zoom * distance(e.touches) / pinch.distance,
+          (a.clientX + b.clientX) / 2 - rect.left, (a.clientY + b.clientY) / 2 - rect.top);
+      }, { passive: false });
+      stage.addEventListener('touchend', () => { pinch = null; });
+      stage.addEventListener('touchcancel', () => { pinch = null; });
+      $('previewGrid').addEventListener('click', e => {
+        const thumb = e.target.closest('.preview-thumb');
+        if (!thumb) return;
+        const photos = [...$('previewGrid').children];
+        $('photoIndex').textContent = `${photos.indexOf(thumb) + 1} / ${photos.length}`;
+        full.src = thumb.querySelector('img').src;
+        viewer.showModal();
+        setZoom(1);
+      });
+      $('photoZoom').addEventListener('click', () => setZoom(zoom > 1 ? 1 : 3));
+      $('photoClose').addEventListener('click', () => viewer.close());
+      viewer.addEventListener('close', () => { pinch = null; full.removeAttribute('src'); });
       $('previewClose').addEventListener('click', closePreview);
       $('previewModal').addEventListener('click', (event) => { if (event.target === $('previewModal')) closePreview(); });
       $('itemList').addEventListener('click', (event) => {

@@ -1,3 +1,4 @@
+import { LanPhotoBatch } from './LanPhotoBatch';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_COMPRESS_OPTIONS } from '../utils/imageCompression';
 import { requestJson, withDeadline } from '../utils/asyncDeadline';
@@ -52,6 +53,8 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
   const [pending, setPending] = useState<PendingUpload | null>(null);
   const [phase, setPhase] = useState<UploadPhase>('processing');
   const [originalUrl, setOriginalUrl] = useState('');
+  const [preview, setPreview] = useState<{ files: File[]; target: CaptureTarget } | null>(null);
+  const batch = useRef<{ remaining: File[]; total: number } | null>(null);
   const pendingRef = useRef<PendingUpload | null>(null);
   const operationRef = useRef<AbortController | null>(null);
   const resumeRequestedRef = useRef(false);
@@ -60,6 +63,7 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
   const cameraEncodingRef = useRef<AbortController | null>(null);
   const [cameraEncoding, setCameraEncoding] = useState(false);
   const { confirm, dialog } = useConfirmDialog();
+  const inLanApp = navigator.userAgent.includes('PictureOCR-LAN');
   const [captureSourceMode, setCaptureSourceMode] = useState<CaptureSourceMode>(getCaptureSourceMode);
   const [captureTarget, setCaptureTarget] = useState<CaptureTarget | null>(null);
   const [cameraTarget, setCameraTarget] = useState<CaptureTarget | null>(null);
@@ -135,6 +139,7 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
     setUploadingItemId(null);
     setCameraTarget(null);
     setCaptureTarget(null);
+    setPreview(null);
     if (pendingRef.current && pendingRef.current.token !== token) setPhase('expired');
     return () => { operationRef.current?.abort(); cameraEncodingRef.current?.abort(); };
   }, [token]);
@@ -218,9 +223,19 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
 
   const completeUpload = useCallback((job: PendingUpload) => {
     if (job !== pendingRef.current || job.token !== tokenRef.current) return;
+    const original = batch.current?.remaining.shift();
+    if (original) {
+      const next: PendingUpload = { token: job.token, projectId: job.projectId, assetId: job.assetId, itemId: job.itemId,
+        recovery: job.recovery, targetLabel: job.targetLabel, original, requestId: createUploadId(), sent: false };
+      pendingRef.current = next;
+      setPhase('processing');
+      setPending(next);
+      return;
+    }
     pendingRef.current = null;
     setPending(null);
-    setMessage('图片已同步到电脑。');
+    setMessage(batch.current ? `${batch.current.total} 张图片已同步到电脑。` : '图片已同步到电脑。');
+    batch.current = null;
     void refreshSnapshot(false);
   }, [refreshSnapshot]);
 
@@ -301,6 +316,18 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
       window.removeEventListener('online', resume);
     };
   }, [phase, runUpload, token]);
+
+  useEffect(() => {
+    if (pending && !pending.sent && batch.current && batch.current.remaining.length < batch.current.total - 1 && pending.token === token) void runUpload(pending);
+  }, [pending, runUpload, token]);
+
+  const chooseFiles = (projectId: string, assetId: string, itemId: string, list: FileList | null) => {
+    const files = Array.from(list ?? []);
+    if (files.length < 2) return void uploadImage(projectId, assetId, itemId, files[0]);
+    const target = fileTargetRef.current ?? { projectId, assetId, itemId, token };
+    fileTargetRef.current = null;
+    if (!pendingRef.current && target.token === token) setPreview({ files, target });
+  };
 
   const uploadImage = async (systemId: string, assetId: string, itemId: string, file: File | undefined) => {
     if (!file || pendingRef.current) return;
@@ -420,7 +447,7 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
   const primaryBtn = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] border border-[#96dcd4] bg-[#e2f5f2] px-4 text-sm font-semibold text-[#0b665f] shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_2px_rgba(13,148,136,0.10)] transition-all hover:border-[#78cfc5] hover:bg-[#d1efe9] active:translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d9488] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:translate-y-0';
   const secondaryBtn = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] border border-[#d8dee8] bg-white px-4 text-sm font-medium text-[#3b4454] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05)] transition-all hover:bg-[#f6f8fb] active:translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d9488] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:translate-y-0';
   const recoveryPanel = pending && <section aria-labelledby="upload-recovery-title" className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_rgba(15,23,42,0.035)]">
-    <h2 id="upload-recovery-title" role="status" className="text-base font-semibold text-[#1c2230]">{phaseLabel[phase]}</h2>
+    <h2 id="upload-recovery-title" role="status" className="text-base font-semibold text-[#1c2230]">{batch.current && `第 ${batch.current.total - batch.current.remaining.length}/${batch.current.total} 张 · `}{phaseLabel[phase]}</h2>
     <p className="mt-2 break-words text-sm text-[#475266]">原目标：{pending.targetLabel}</p>
     <p className="mt-2 text-sm leading-6 text-[#647084]">照片仅保留在当前页面，刷新、关闭或浏览器回收后无法恢复。离开前请保存原图。尚未确认不代表电脑没有保存。</p>
     <div className="mt-3 flex flex-wrap gap-2">
@@ -428,8 +455,8 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
       <a href={originalUrl || undefined} download={pending.original.name} className={secondaryBtn}>保存原图</a>
       <button type="button" disabled={uploadingItemId !== null} className={secondaryBtn} onClick={() => {
         const job = pending;
-        void confirm({ title: '放弃当前待处理照片？', message: '这不会取消电脑端可能已开始的保存。请先保存原图；放弃后本页无法再核对此照片。', confirmText: '放弃当前照片' }).then(ok => {
-          if (ok && pendingRef.current === job) { pendingRef.current = null; setPending(null); setMessage('已放弃本页待处理照片，电脑端可能仍在保存。'); }
+        void confirm({ title: batch.current ? `放弃当前及后续共 ${batch.current.remaining.length + 1} 张照片？` : '放弃当前待处理照片？', message: '这不会取消电脑端可能已开始的保存。请先保存原图；放弃后本页无法再核对此照片。', confirmText: '放弃当前照片' }).then(ok => {
+          if (ok && pendingRef.current === job) { batch.current = null; pendingRef.current = null; setPending(null); setMessage('已放弃本页待处理照片，电脑端可能仍在保存。'); }
         });
       }}>放弃当前照片</button>
     </div>
@@ -455,14 +482,23 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
               <span className="truncate">局域网实时采集 · 图片会同步到电脑{activeSystem ? ` · 当前系统：${activeSystem.title}` : ''}</span>
             </p>
           </div>
+          {!pending && /Android/i.test(navigator.userAgent) && !inLanApp &&
+            <a className="shrink-0 py-3 text-sm font-medium text-blue-700" href={`intent://${location.host}/lan/${token}#Intent;scheme=pictureocr;package=com.galact.pictureocr.mobile;end`}>用 APP 采集</a>}
         </div>
       </header>
       <div className="mx-auto max-w-3xl space-y-3.5 px-4 pt-4">
         {message && <p role="status" className="rounded-[12px] border border-[#bde6e0] bg-[#eef9f7] px-3.5 py-2.5 text-sm text-[#0b665f]">{message}</p>}
+        {preview && preview.target.token === token && <LanPhotoBatch files={preview.files} cancel={() => setPreview(null)} send={() => {
+          const { files, target } = preview;
+          setPreview(null);
+          batch.current = { remaining: files.slice(1), total: files.length };
+          fileTargetRef.current = target;
+          void uploadImage(target.projectId, target.assetId, target.itemId, files[0]);
+        }} />}
         {recoveryPanel}
         {snapshot.systems.length === 0 ? <p className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 text-sm text-[#647084] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">电脑端项目组暂无系统，请先在电脑端创建系统。</p> : <>
         {multiSystem && <section aria-labelledby="system-picker-title" className="rounded-[16px] border border-[#e3e7ef] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_rgba(15,23,42,0.03)]"><h2 id="system-picker-title" className="text-xs font-semibold text-[#7b8496]">采集系统</h2><nav aria-label="选择系统" className="mt-2 flex gap-2 overflow-x-auto pb-1">{snapshot.systems.map((system) => <button key={system.projectId} type="button" onClick={() => selectSystem(system.projectId)} aria-pressed={system.projectId === activeSystemId} className={`min-h-11 shrink-0 rounded-[10px] border px-3.5 text-sm font-medium transition-all ${system.projectId === activeSystemId ? 'border-[#96dcd4] bg-[#e2f5f2] font-semibold text-[#0b665f] shadow-[0_1px_2px_rgba(13,148,136,0.08)]' : 'border-[#e3e7ef] bg-[#f8fafc] text-[#556072] hover:bg-[#edf1f6]'}`}>{system.title}</button>)}</nav></section>}
-        <section aria-labelledby="capture-source-mode-title" className="rounded-[16px] border border-[#e3e7ef] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_rgba(15,23,42,0.03)]"><h2 id="capture-source-mode-title" className="text-xs font-semibold text-[#7b8496]">图片来源方式</h2><div className="mt-2 grid gap-2 sm:grid-cols-2"><button type="button" onClick={() => setSourceMode('system')} aria-pressed={captureSourceMode === 'system'} className={`min-h-11 rounded-[12px] border p-3 text-left text-sm transition-all ${captureSourceMode === 'system' ? 'border-[#96dcd4] bg-[#eef9f7] font-semibold text-[#0b665f]' : 'border-[#e3e7ef] bg-[#f8fafc] text-[#475266] hover:bg-[#f1f4f9]'}`}>系统选择（推荐）<span className="mt-1 block text-xs font-normal text-[#647084]">适合微信、华为和雨云等会自行提供拍照或选图的浏览器。</span></button><button type="button" onClick={() => setSourceMode('separate')} aria-pressed={captureSourceMode === 'separate'} className={`min-h-11 rounded-[12px] border p-3 text-left text-sm transition-all ${captureSourceMode === 'separate' ? 'border-[#96dcd4] bg-[#eef9f7] font-semibold text-[#0b665f]' : 'border-[#e3e7ef] bg-[#f8fafc] text-[#475266] hover:bg-[#f1f4f9]'}`}>拍照/相册分开选择<span className="mt-1 block text-xs font-normal text-[#647084]">拍照或从相册选择，适合 Chrome 等浏览器。</span></button></div></section>
+        {!inLanApp && <section aria-labelledby="capture-source-mode-title" className="rounded-[16px] border border-[#e3e7ef] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_rgba(15,23,42,0.03)]"><h2 id="capture-source-mode-title" className="text-xs font-semibold text-[#7b8496]">图片来源方式</h2><div className="mt-2 grid gap-2 sm:grid-cols-2"><button type="button" onClick={() => setSourceMode('system')} aria-pressed={captureSourceMode === 'system'} className={`min-h-11 rounded-[12px] border p-3 text-left text-sm transition-all ${captureSourceMode === 'system' ? 'border-[#96dcd4] bg-[#eef9f7] font-semibold text-[#0b665f]' : 'border-[#e3e7ef] bg-[#f8fafc] text-[#475266] hover:bg-[#f1f4f9]'}`}>系统选择（推荐）<span className="mt-1 block text-xs font-normal text-[#647084]">适合微信、华为和雨云等会自行提供拍照或选图的浏览器。</span></button><button type="button" onClick={() => setSourceMode('separate')} aria-pressed={captureSourceMode === 'separate'} className={`min-h-11 rounded-[12px] border p-3 text-left text-sm transition-all ${captureSourceMode === 'separate' ? 'border-[#96dcd4] bg-[#eef9f7] font-semibold text-[#0b665f]' : 'border-[#e3e7ef] bg-[#f8fafc] text-[#475266] hover:bg-[#f1f4f9]'}`}>拍照/相册分开选择<span className="mt-1 block text-xs font-normal text-[#647084]">拍照或从相册选择，适合 Chrome 等浏览器。</span></button></div></section>}
         <nav aria-label="检查分类" className="flex gap-2 overflow-x-auto pb-1">{(activeSystem?.categories ?? []).map((category) => <button key={category.id} type="button" onClick={() => selectCategory(category.id)} className={`min-h-11 shrink-0 rounded-[10px] border px-3.5 text-sm font-medium transition-all ${category.id === activeCategoryId ? 'border-[#96dcd4] bg-[#e2f5f2] font-semibold text-[#0b665f] shadow-[0_1px_2px_rgba(13,148,136,0.08)]' : 'border-[#e3e7ef] bg-white text-[#556072] hover:bg-[#f6f8fb]'}`}>{category.name}</button>)}</nav>
         <section aria-label="资产" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">{visibleAssets.map((asset) => {
           const hasMissing = asset.items.some((i) => i.required && i.imageCount === 0);
@@ -477,7 +513,14 @@ const LanMobileCollector: React.FC<LanMobileCollectorProps> = ({ token }) => {
             </button>
           );
         })}</section>
-        {(!activeAsset || !activeSystem) ? <p className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 text-sm text-[#647084] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">请选择资产。</p> : <section className="space-y-3">{activeAsset.items.length === 0 ? <p className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 text-sm text-[#647084] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">此资产暂无检查项，请联系电脑端补充。</p> : activeAsset.items.map((item) => <article key={item.id} className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_rgba(15,23,42,0.035)]"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${item.required ? (item.imageCount > 0 ? 'bg-[#10b981] shadow-[0_0_0_2.5px_rgba(16,185,129,0.14)]' : 'bg-[#ef4444] shadow-[0_0_0_2.5px_rgba(239,68,68,0.13)]') : 'bg-[#cbd3df]'}`} aria-hidden="true" /><h2 className="text-[15px] font-semibold leading-6 text-[#1c2230]">{item.label}</h2></div>{item.required && <span className={`shrink-0 rounded-[7px] border px-2 py-0.5 text-xs font-semibold ${item.imageCount > 0 ? 'border-[#c4eae5] bg-[#eef9f7] text-[#0b665f]' : 'border-[#f5c6ca] bg-[#fff5f5] text-[#c53030]'}`}>必填</span>}</div><p className="mt-2 text-xs text-[#647084] tabular-nums">已同步 {item.imageCount} 张</p><input ref={(node) => { inputRefs.current[item.id] = node; }} type="file" accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={(event) => { void uploadImage(activeSystem.projectId, activeAsset.id, item.id, event.target.files?.[0]); event.currentTarget.value = ''; }} /><input ref={(node) => { cameraInputRefs.current[item.id] = node; }} type="file" accept={ACCEPTED_IMAGE_TYPES} capture="environment" className="hidden" onChange={(event) => { void uploadImage(activeSystem.projectId, activeAsset.id, item.id, event.target.files?.[0]); event.currentTarget.value = ''; }} /><input ref={(node) => { galleryInputRefs.current[item.id] = node; }} type="file" accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={(event) => { void uploadImage(activeSystem.projectId, activeAsset.id, item.id, event.target.files?.[0]); event.currentTarget.value = ''; }} /><button type="button" onClick={() => openImagePicker(activeAsset.id, item.id)} disabled={pending !== null} className={`${primaryBtn} mt-3 w-full`}>{uploadingItemId === item.id ? '正在同步...' : '拍照 / 选择图片'}</button>{captureSourceMode === 'system' && <p className="mt-2 text-xs leading-5 text-[#8a94a6]">若未出现拍照选项，请切换“拍照/相册分开选择”；vivo 自带浏览器仍可能只提供相册。</p>}</article>)}</section>}
+        {(!activeAsset || !activeSystem) ? <p className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 text-sm text-[#647084] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">请选择资产。</p> : <section className="space-y-3">{activeAsset.items.length === 0 ? <p className="rounded-[16px] border border-[#e3e7ef] bg-white p-4 text-sm text-[#647084] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">此资产暂无检查项，请联系电脑端补充。</p> : activeAsset.items.map((item) => <article key={item.id} className={inLanApp ? 'flex items-center gap-2.5 rounded-[14px] border border-[#e3e7ef] bg-white p-3 shadow-sm' : 'rounded-[16px] border border-[#e3e7ef] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_rgba(15,23,42,0.035)]'}>
+          <div className="min-w-0 flex-1 break-words"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${item.required ? (item.imageCount > 0 ? 'bg-[#10b981] shadow-[0_0_0_2.5px_rgba(16,185,129,0.14)]' : 'bg-[#ef4444] shadow-[0_0_0_2.5px_rgba(239,68,68,0.13)]') : 'bg-[#cbd3df]'}`} aria-hidden="true" /><h2 className="text-[15px] font-semibold leading-6 text-[#1c2230]">{item.label}</h2></div>{item.required && <span className={`shrink-0 rounded-[7px] border px-2 py-0.5 text-xs font-semibold ${item.imageCount > 0 ? 'border-[#c4eae5] bg-[#eef9f7] text-[#0b665f]' : 'border-[#f5c6ca] bg-[#fff5f5] text-[#c53030]'}`}>必填</span>}</div><p className="mt-2 text-xs text-[#647084] tabular-nums">已同步 {item.imageCount} 张</p></div><input ref={(node) => { inputRefs.current[item.id] = node; }} type="file" multiple accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={(event) => { chooseFiles(activeSystem.projectId, activeAsset.id, item.id, event.target.files); event.currentTarget.value = ''; }} /><input ref={(node) => { cameraInputRefs.current[item.id] = node; }} type="file" accept={ACCEPTED_IMAGE_TYPES} capture="environment" className="hidden" onChange={(event) => { void uploadImage(activeSystem.projectId, activeAsset.id, item.id, event.target.files?.[0]); event.currentTarget.value = ''; }} /><input ref={(node) => { galleryInputRefs.current[item.id] = node; }} type="file" multiple accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={(event) => { chooseFiles(activeSystem.projectId, activeAsset.id, item.id, event.target.files); event.currentTarget.value = ''; }} />{inLanApp ? <div className="flex shrink-0 gap-1.5">
+            {(['拍照', '相册'] as const).map(label => <button key={label} type="button" disabled={!!pending} className={`min-h-11 rounded-[10px] border px-2.5 text-xs font-semibold disabled:opacity-50 ${label === '拍照' ? 'border-[#b8e6e0] bg-[#eef9f7] text-[#0d7c73]' : 'border-[#e3e7ef] bg-white text-[#475266]'}`} onClick={() => {
+              fileTargetRef.current = { projectId: activeSystem.projectId, token, assetId: activeAsset.id, itemId: item.id };
+              const inputs = label === '拍照' ? cameraInputRefs : galleryInputRefs;
+              inputs.current[item.id]?.click();
+            }}>{label}</button>)}
+          </div> : <><button type="button" onClick={() => openImagePicker(activeAsset.id, item.id)} disabled={pending !== null} className={`${primaryBtn} mt-3 w-full`}>{uploadingItemId === item.id ? '正在同步...' : '拍照 / 选择图片'}</button>{captureSourceMode === 'system' && <p className="mt-2 text-xs leading-5 text-[#8a94a6]">若未出现拍照选项，请切换“拍照/相册分开选择”；vivo 自带浏览器仍可能只提供相册。</p>}</>}</article>)}</section>}
         </>}
       </div>
       {captureSourceMode === 'separate' && captureTarget && <div className="fixed inset-0 z-20 flex items-end bg-slate-900/20 p-4 backdrop-blur-[3px] sm:items-center sm:justify-center"><section role="dialog" aria-modal="true" aria-labelledby="capture-source-title" className="w-full max-w-sm rounded-[18px] border border-[#e3e7ef] bg-white p-5 shadow-[0_16px_44px_rgba(15,23,42,0.14)]"><h2 id="capture-source-title" className="text-base font-semibold text-[#1c2230]">选择图片来源</h2><p className="mt-1 text-sm text-[#647084]">{cameraFallbackAvailable ? '网页相机不可用，可使用系统相机回退或从相册选择。' : '拍摄新照片，或从相册选择已有图片。'}</p><div className="mt-4 grid gap-2">{cameraFallbackAvailable ? <button type="button" onClick={useCameraInputFallback} disabled={uploadingItemId !== null} className={primaryBtn}>使用系统相机回退</button> : <button type="button" onClick={startWebCamera} disabled={uploadingItemId !== null} className={primaryBtn}>拍照</button>}<button type="button" onClick={chooseGallery} disabled={uploadingItemId !== null} className={secondaryBtn}>从相册选择</button><button type="button" onClick={() => { setCaptureTarget(null); setCameraFallbackAvailable(false); }} disabled={uploadingItemId !== null} className="min-h-11 rounded-[10px] px-4 text-sm font-medium text-[#647084] hover:bg-[#edf1f6] disabled:opacity-50">取消</button></div></section></div>}

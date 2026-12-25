@@ -25,6 +25,7 @@ export function mobileInstrument() {
     if (url.includes('/api/control/')) return new Response('{}', { status: 403 });
     if (url.includes('/api/upload?')) {
       window.uploadIds.push(new URL(url, location.href).searchParams.get('requestId'));
+      window.lastUploadBlob = options.body;
       if (window.lanFault === 'hang') return new Promise(() => {});
       if (window.lanFault === 'late') return new Promise(resolve => {
         window.finishUpload = () => resolve(new Response(JSON.stringify({ requestId: window.uploadIds.at(-1), state: 'saved' }), { status: 201 }));

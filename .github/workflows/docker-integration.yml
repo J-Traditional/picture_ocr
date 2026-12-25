@@ -1,0 +1,35 @@
+name: Docker Integration Test
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/**'
+      - 'public/**'
+      - 'src/**'
+      - 'package*.json'
+      - '.github/workflows/docker-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 构建镜像并验证局域回环上的自托管服务
+        working-directory: ops
+        run: |
+          set -euo pipefail
+          export NAS_WRITE_PASSWORD="$(openssl rand -hex 32)"
+          export NAS_READ_PASSWORD="$(openssl rand -hex 32)"
+          export NAS_MOBILE=1 PICTURE_OCR_PORT=8092
+          export PICTURE_OCR_DATA_DIR="$(mktemp -d)"
+          trap 'docker compose down --volumes --remove-orphans' EXIT
+          docker compose up -d --build
+          python verify_docker.py

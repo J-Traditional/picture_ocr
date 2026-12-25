@@ -12,7 +12,12 @@ VERSION_CODE=7
 VERSION_NAME="1.5.0"
 RELEASE_NOTES="${APK_RELEASE_NOTES:-支持相册多选批量上传、上传前预览与已上传照片缩略图预览；自动检测应用更新并应用内安装。}"
 
-if [ ! -f signing.properties ]; then
+SIGNING_FILE="${PICTURE_OCR_SIGNING_FILE:-signing.properties}"
+if [ ! -f "$SIGNING_FILE" ]; then
+  if [ -n "${PICTURE_OCR_SIGNING_FILE:-}" ] || [ -e picture-ocr-mobile.keystore ]; then
+    echo '找不到指定的签名配置，请检查原签名文件。' >&2
+    exit 1
+  fi
   PASS="$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')"
   keytool -genkeypair -keystore picture-ocr-mobile.keystore -alias pictureocr -keyalg RSA -keysize 2048 -validity 10000 \
     -storepass "$PASS" -keypass "$PASS" \
@@ -20,8 +25,10 @@ if [ ! -f signing.properties ]; then
   printf 'KEYSTORE=picture-ocr-mobile.keystore\nALIAS=pictureocr\nSTOREPASS=%s\n' "$PASS" > signing.properties
   chmod 600 picture-ocr-mobile.keystore signing.properties
 fi
-PASS="$(grep '^STOREPASS=' signing.properties | cut -d= -f2-)"
-ALIAS="$(grep '^ALIAS=' signing.properties | cut -d= -f2-)"
+PASS="$(grep '^STOREPASS=' "$SIGNING_FILE" | cut -d= -f2-)"
+ALIAS="$(grep '^ALIAS=' "$SIGNING_FILE" | cut -d= -f2-)"
+KEYSTORE="$(grep '^KEYSTORE=' "$SIGNING_FILE" | cut -d= -f2-)"
+[ -f "$KEYSTORE" ] || { echo '找不到原签名密钥。' >&2; exit 1; }
 
 rm -rf build
 mkdir -p build/gen build/classes build/dex
@@ -34,8 +41,8 @@ javac --release 17 -cp "$AJ" -d build/classes $(find src build/gen -name '*.java
 "$BT/d8" --lib "$AJ" --output build/dex $(find build/classes -name '*.class')
 ( cd build/dex && zip -q -j ../app-unsigned.apk classes.dex )
 "$BT/zipalign" -f 4 build/app-unsigned.apk build/app-aligned.apk
-"$BT/apksigner" sign --ks picture-ocr-mobile.keystore --ks-key-alias "$ALIAS" \
-  --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+SIGN_PASS="$PASS" "$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$ALIAS" \
+  --ks-pass env:SIGN_PASS --key-pass env:SIGN_PASS \
   --out picture-ocr-mobile.apk build/app-aligned.apk
 "$BT/apksigner" verify --verbose picture-ocr-mobile.apk >/dev/null
 APK_PATH="$(pwd)/picture-ocr-mobile.apk"
